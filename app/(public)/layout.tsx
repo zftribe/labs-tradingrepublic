@@ -1,5 +1,8 @@
-import { SiteHeader } from "@/components/site-header";
-import { SiteFooter } from "@/components/site-footer";
+import { Cormorant_Garamond, Manrope } from "next/font/google";
+import { EditorialChrome } from "@/components/editorial-chrome";
+
+const serif = Cormorant_Garamond({ subsets: ["latin"], weight: "500", variable: "--font-editorial-heading", display: "swap" });
+const ui = Manrope({ subsets: ["latin"], variable: "--font-editorial-ui", display: "swap" });
 
 export default function PublicLayout({
   children,
@@ -7,10 +10,6 @@ export default function PublicLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex min-h-screen flex-col">
-      <SiteHeader />
-      <div className="flex-1">{children}</div>
-      <SiteFooter />
-    </div>
+    <EditorialChrome fonts={`${serif.variable} ${ui.variable}`}>{children}</EditorialChrome>
   );
 }
