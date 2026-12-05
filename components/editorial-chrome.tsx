@@ -11,7 +11,7 @@ const links = [
   ["#market-updates", "Market updates"],
   ["#market-thoughts", "Market thoughts"],
   ["#learn", "Learn"],
-  ["https://discord.gg/tradingrepublic", "Discord"],
+  ["https://discord.gg/SXEEhgmeTn", "Discord"],
 ];
 
 export function EditorialChrome({ children, fonts }: { children: React.ReactNode; fonts: string }) {
