@@ -47,10 +47,13 @@ export function renderPostHtml(json: Json): string {
       "div",
       "span",
       "iframe",
+      "video",
     ],
     allowedAttributes: {
       a: ["href", "target", "rel"],
       img: ["src", "alt", "title", "width", "height", "class"],
+      figure: ["class", "data-video"],
+      video: ["src", "poster", "controls", "playsinline", "preload"],
       iframe: [
         "src",
         "width",

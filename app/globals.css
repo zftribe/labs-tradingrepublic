@@ -173,6 +173,9 @@
   max-width: 100%;
   height: auto;
 }
+.prose-tr figure.post-video { margin: 24px 0; }
+.prose-tr .post-video video { display: block; width: 100%; max-width: 100%; height: auto; border-radius: var(--radius-lg); background: #000; }
+.prose-tr .post-video figcaption { margin-top: 8px; font-size: 14px; color: var(--muted-foreground); text-align: center; }
 .prose-tr [data-youtube-video] {
   aspect-ratio: 16 / 9;
 }
