@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useEditor, EditorContent, type Editor } from "@tiptap/react";
+import { useEditor, useEditorState, EditorContent, type Editor } from "@tiptap/react";
 import { toast } from "sonner";
 import { ExternalLink, Loader2, Trash2 } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import { getExtensions } from "@/lib/tiptap/extensions";
 import { cleanTiptapDoc } from "@/lib/tiptap/clean";
+import { validateMedia, mediaUploadError, trackMediaUpload } from "@/lib/media-upload";
 import {
   savePost,
   setPostTags,
@@ -39,11 +40,15 @@ export function PostEditor({
 }) {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
 
   const [status, setStatus] = useState(post.status);
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [uploading, setUploading] = useState(false);
+  const uploadBusy = useRef(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadError, setUploadError] = useState("");
   const [publishing, setPublishing] = useState(false);
 
   // Latest values, read inside the debounced save without stale closures.
@@ -77,10 +82,10 @@ export function PostEditor({
         const items = event.clipboardData?.items;
         if (!items) return false;
         for (const item of Array.from(items)) {
-          if (item.type.startsWith("image/")) {
+          if (item.type.startsWith("image/") || item.type.startsWith("video/")) {
             const file = item.getAsFile();
             if (file) {
-              void insertImageFile(file);
+              void insertMediaFile(file, file.type.startsWith("video/") ? "video" : "image");
               return true;
             }
           }
@@ -90,12 +95,10 @@ export function PostEditor({
       handleDrop: (_view, event) => {
         const files = (event as DragEvent).dataTransfer?.files;
         if (!files || files.length === 0) return false;
-        const images = Array.from(files).filter((f) =>
-          f.type.startsWith("image/"),
-        );
-        if (images.length === 0) return false;
         event.preventDefault();
-        images.forEach((f) => void insertImageFile(f));
+        void (async () => {
+          for (const file of Array.from(files)) await insertMediaFile(file, file.type.startsWith("video/") ? "video" : "image");
+        })();
         return true;
       },
     },
@@ -105,6 +108,9 @@ export function PostEditor({
   useEffect(() => {
     editorRef.current = editor;
   }, [editor]);
+  const selectedVideo = useEditorState({ editor, selector: ({ editor: current }) =>
+    current?.isActive("video") ? current.getAttributes("video") : null,
+  });
 
   const doSave = useCallback(async (): Promise<boolean> => {
     if (!editor) return false;
@@ -145,30 +151,51 @@ export function PostEditor({
     const supabase = createClient();
     const ext = (file.name.split(".").pop() ?? "png").toLowerCase();
     const path = `${authorId}/${post.id}/${crypto.randomUUID()}.${ext}`;
-    const { error } = await supabase.storage
-      .from("post-media")
-      .upload(path, file, { cacheControl: "3600", upsert: false });
-    if (error) throw error;
+    const stopTracking = trackMediaUpload(path, setUploadProgress);
+    try {
+      const { error } = await supabase.storage
+        .from("post-media")
+        .upload(path, file, { cacheControl: "3600", upsert: false });
+      if (error) throw error;
+    } finally { stopTracking(); }
+    setUploadProgress(100);
     return supabase.storage.from("post-media").getPublicUrl(path).data
       .publicUrl;
   }
 
   // Upload a File and insert it at the cursor — shared by the toolbar button,
   // paste, and drag-and-drop.
-  async function insertImageFile(file: File) {
+  async function insertMediaFile(file: File, kind: "image" | "video") {
     const ed = editorRef.current;
     if (!ed) return;
+    setUploadError("");
+    try { validateMedia(file, kind); } catch (error) {
+      const message = (error as Error).message;
+      setUploadError(message);
+      toast.error(message);
+      return;
+    }
     if (preview) {
       toast.info("Uploads are disabled in preview mode.");
       return;
     }
+    if (uploadBusy.current) { toast.info("Wait for the current upload to finish."); return; }
+    uploadBusy.current = true;
     setUploading(true);
+    setUploadProgress(0);
     try {
       const url = await uploadFile(file);
-      ed.chain().focus().setImage({ src: url, alt: file.name }).run();
-    } catch {
-      toast.error("Image upload failed");
+      if (kind === "video") {
+        ed.chain().focus().insertContent({ type: "video", attrs: { src: url, poster: null, caption: "" } }).run();
+      } else {
+        ed.chain().focus().setImage({ src: url, alt: file.name }).run();
+      }
+    } catch (error) {
+      const message = mediaUploadError(error);
+      setUploadError(message);
+      toast.error(message);
     } finally {
+      uploadBusy.current = false;
       setUploading(false);
     }
   }
@@ -176,7 +203,7 @@ export function PostEditor({
   function handleInlineImage(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (file) void insertImageFile(file);
+    if (file) void insertMediaFile(file, "image");
   }
 
   function openCropper(src: string) {
@@ -221,16 +248,24 @@ export function PostEditor({
 
   async function handleCroppedCover(blob: Blob) {
     closeCropper();
+    if (uploadBusy.current) { toast.info("Wait for the current upload to finish."); return; }
+    uploadBusy.current = true;
+    setUploadError("");
+    setUploadProgress(0);
     setUploading(true);
     try {
       const file = new File([blob], "cover.jpg", { type: "image/jpeg" });
+      validateMedia(file, "image");
       const url = await uploadFile(file);
       cover.current = url;
       setCoverPreview(url);
       scheduleSave();
-    } catch {
-      toast.error("Cover upload failed");
+    } catch (error) {
+      const message = mediaUploadError(error);
+      setUploadError(message);
+      toast.error(message);
     } finally {
+      uploadBusy.current = false;
       setUploading(false);
     }
   }
@@ -341,7 +376,7 @@ export function PostEditor({
               Unpublish
             </Button>
           )}
-          <Button size="sm" onClick={handlePublish} disabled={publishing}>
+          <Button size="sm" onClick={handlePublish} disabled={publishing || uploading}>
             {publishing ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : status === "published" ? (
@@ -430,9 +465,23 @@ export function PostEditor({
         <Toolbar
           editor={editor}
           onPickImage={() => fileInputRef.current?.click()}
+          onPickVideo={() => videoInputRef.current?.click()}
           uploading={uploading}
         />
+        <div className="px-4 pt-4 text-xs text-muted-foreground">
+          Images and GIFs up to 5 MB. MP4 or WebM clips up to 50 MB.
+        </div>
+        {uploading && <div className="space-y-2 px-4 pt-4" role="status" aria-live="polite">
+          <p className="text-sm">{uploadProgress >= 99 ? "Finishing upload…" : `Uploading… ${uploadProgress}%`}</p>
+          <progress aria-label="Media upload" value={uploadProgress} max={100} className="h-2 w-full accent-primary" />
+        </div>}
+        {uploadError && <p role="alert" className="px-4 pt-4 text-sm text-destructive">{uploadError}</p>}
         <EditorContent editor={editor} />
+        {editor && selectedVideo && <div className="grid gap-4 border-t border-border p-4">
+          <div className="grid gap-2"><Label htmlFor="video-caption">Video caption</Label><Input id="video-caption" value={selectedVideo.caption ?? ""} onChange={(e) => editor.chain().updateAttributes("video", { caption: e.target.value }).run()} /></div>
+          <div className="grid gap-2"><Label htmlFor="video-poster">Poster URL (optional)</Label><Input id="video-poster" type="url" value={selectedVideo.poster ?? ""} onChange={(e) => editor.chain().updateAttributes("video", { poster: e.target.value || null }).run()} /></div>
+        </div>}
+        <input ref={videoInputRef} type="file" accept="video/mp4,video/webm,.mp4,.webm" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void insertMediaFile(file, "video"); }} />
         <input
           ref={fileInputRef}
           type="file"

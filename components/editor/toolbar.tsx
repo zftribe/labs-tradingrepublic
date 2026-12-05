@@ -55,10 +55,12 @@ function Btn({
 export function Toolbar({
   editor,
   onPickImage,
+  onPickVideo,
   uploading,
 }: {
   editor: Editor | null;
   onPickImage: () => void;
+  onPickVideo: () => void;
   uploading: boolean;
 }) {
   const [, setTick] = useState(0);
@@ -175,9 +177,12 @@ export function Toolbar({
       <Btn title="Image from URL" onClick={addImageByUrl}>
         <ImagePlus className="h-4 w-4" />
       </Btn>
-      <Btn title="Upload image" disabled={uploading} onClick={onPickImage}>
-        <ImageUp className="h-4 w-4" />
-      </Btn>
+      <button type="button" disabled={uploading} onClick={onPickImage} className="inline-flex h-11 items-center gap-2 rounded-lg px-3 text-sm text-muted-foreground hover:bg-accent disabled:opacity-40">
+        <ImageUp className="h-4 w-4" /> Image
+      </button>
+      <button type="button" disabled={uploading} onClick={onPickVideo} className="inline-flex h-11 items-center gap-2 rounded-lg px-3 text-sm text-muted-foreground hover:bg-accent disabled:opacity-40">
+        <Video className="h-4 w-4" /> Video
+      </button>
       <Btn title="Embed (YouTube, Instagram, TikTok, Facebook)" onClick={addEmbed}>
         <Video className="h-4 w-4" />
       </Btn>
