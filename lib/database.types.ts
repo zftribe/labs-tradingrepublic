@@ -15,6 +15,10 @@ export type PostStatus = "draft" | "published";
 export interface Database {
   public: {
     Tables: {
+      draft_import_config: {
+        Row: { singleton: boolean; verifier_sha256: string; author_id: string; bound_job: string|null; bound_id: string|null };
+        Insert: never; Update: never; Relationships: [];
+      };
       profiles: {
         Row: {
           id: string;
@@ -105,6 +109,7 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      save_imported_draft: { Args: { p_id: string; p_author: string; p_digest: string; p_title: string; p_slug: string; p_excerpt: string; p_cover: string; p_doc: Json; p_tags: string[]; p_bound: boolean }; Returns: string };
       is_admin: { Args: Record<string, never>; Returns: boolean };
     };
     Enums: {
