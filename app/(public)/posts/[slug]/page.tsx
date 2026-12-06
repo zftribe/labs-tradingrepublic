@@ -135,7 +135,7 @@ export default async function PostPage({
       {post.cover_image_url && (
         <div className="mb-10 overflow-hidden rounded-xl border border-border">
           <Image
-            src={post.cover_image_url}
+            src={post.cover_image_url} unoptimized={post.cover_image_url.startsWith("/api/draft-media/")}
             alt={post.title}
             width={1200}
             height={600}

@@ -31,7 +31,7 @@ export function PostCard({
         {post.cover_image_url && (
           <div className="mb-4 overflow-hidden rounded-xl border border-border">
             <Image
-              src={post.cover_image_url}
+              src={post.cover_image_url} unoptimized={post.cover_image_url.startsWith("/api/draft-media/")}
               alt={post.title}
               width={800}
               height={400}

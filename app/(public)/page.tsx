@@ -15,7 +15,7 @@ function DateLine({ date }: { date: string | null }) {
 }
 function PostRow({ post }: { post: HomePost }) {
   return <li><Link href={`/posts/${post.slug}`} className={`${styles.item} ${!post.cover_image_url ? styles.textOnly : ""}`}>
-    {post.cover_image_url && <Image src={post.cover_image_url} alt="" width={92} height={68} sizes="92px" />}
+    {post.cover_image_url && <Image src={post.cover_image_url} unoptimized={post.cover_image_url.startsWith("/api/draft-media/")} alt="" width={92} height={68} sizes="92px" />}
     <div><h3>{post.title}</h3><span className={styles.date}><DateLine date={post.published_at} /></span></div>
   </Link></li>;
 }
@@ -52,7 +52,7 @@ export default async function HomePage() {
     <h1 className="sr-only">Trading Republic Labs</h1>
     {featured && <section aria-label="Featured market update">
       {featured.cover_image_url && <Link href={`/posts/${featured.slug}`} className={styles.cover} aria-label={`Read ${featured.title}`}>
-        <Image src={featured.cover_image_url} alt={featured.title} width={1600} height={800} sizes="(max-width: 1120px) 100vw, 1080px" preload />
+        <Image src={featured.cover_image_url} unoptimized={featured.cover_image_url.startsWith("/api/draft-media/")} alt={featured.title} width={1600} height={800} sizes="(max-width: 1120px) 100vw, 1080px" preload />
       </Link>}
       <div className={styles.caption}>
         <p className={styles.kicker}>Market updates · <DateLine date={featured.published_at} /></p>
