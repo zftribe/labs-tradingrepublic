@@ -182,6 +182,14 @@
   border: 0;
   border-radius: var(--radius-lg);
 }
+/* YouTube Shorts are portrait. The editor inserts them at 360x640, so give
+   that embed a 9:16 frame, larger than the pillarboxed 16:9 one, centred. */
+.prose-tr [data-youtube-video]:has(> iframe[width="360"][height="640"]) {
+  aspect-ratio: 9 / 16;
+  width: 100%;
+  max-width: 420px;
+  margin-inline: auto;
+}
 
 /* Social embeds (native iframes). Fixed heights since we don't load the
    platforms' auto-resizing widget scripts. */
