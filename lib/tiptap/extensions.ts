@@ -5,6 +5,7 @@ import Placeholder from "@tiptap/extension-placeholder";
 import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
 import { common, createLowlight } from "lowlight";
 import type { Extensions } from "@tiptap/core";
+import { Details, DetailsSummary, DetailsContent } from "@tiptap/extension-details";
 import { Embed } from "@/lib/tiptap/embed";
 
 // React-free so the SAME list powers both the client editor (useEditor) and the
@@ -38,5 +39,10 @@ export function getExtensions(placeholder = "Write your story…"): Extensions {
     CodeBlockLowlight.configure({ lowlight }),
     Placeholder.configure({ placeholder }),
     Embed,
+    // Expandable "Show more" block: <details><summary>…</summary>…</details>.
+    // Renders natively in the browser, so the public post needs no script.
+    Details.configure({ HTMLAttributes: { class: "tr-details" } }),
+    DetailsSummary,
+    DetailsContent,
   ];
 }

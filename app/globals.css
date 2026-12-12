@@ -231,3 +231,52 @@
 .tiptap:focus {
   outline: none;
 }
+
+/* Expandable "Show more" block (Tiptap Details). Native <details> on the
+   public post; a node view with a toggle button inside the editor. */
+.prose-tr details,
+.tiptap [data-type="details"] {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--gold);
+  border-radius: var(--radius-lg);
+  padding: 0.9em 1.1em;
+  background: color-mix(in oklab, var(--secondary) 55%, transparent);
+}
+.prose-tr summary {
+  cursor: pointer;
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--gold);
+  list-style: none;
+}
+.prose-tr summary::-webkit-details-marker {
+  display: none;
+}
+.prose-tr summary::before {
+  content: "+";
+  display: inline-block;
+  width: 1.2em;
+}
+.prose-tr details[open] > summary::before {
+  content: "\2212";
+}
+.prose-tr details[open] > summary {
+  margin-bottom: 0.8em;
+}
+.prose-tr details > div > * + * {
+  margin-top: 1.15em;
+}
+.tiptap [data-type="details"] {
+  display: flex;
+  gap: 0.5em;
+}
+.tiptap [data-type="details"] > button {
+  color: var(--gold);
+  flex: none;
+}
+.tiptap [data-type="details"] > div {
+  flex: 1;
+}
+.tiptap [data-type="details"]:not(.is-open) > div > [data-type="detailsContent"] {
+  display: none;
+}

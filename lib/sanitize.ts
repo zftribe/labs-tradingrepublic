@@ -47,6 +47,8 @@ export function renderPostHtml(json: Json): string {
       "div",
       "span",
       "iframe",
+      "details",
+      "summary",
     ],
     allowedAttributes: {
       a: ["href", "target", "rel"],

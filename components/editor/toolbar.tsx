@@ -17,6 +17,7 @@ import {
   ImageUp,
   ImagePlus,
   Video,
+  ChevronsUpDown,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { detectEmbed } from "@/lib/embeds";
@@ -162,6 +163,9 @@ export function Toolbar({
       </Btn>
       <Btn title="Quote" active={editor.isActive("blockquote")} onClick={() => editor.chain().focus().toggleBlockquote().run()}>
         <Quote className="h-4 w-4" />
+      </Btn>
+      <Btn title="Expandable section (Show more)" active={editor.isActive("details")} onClick={() => editor.chain().focus().setDetails().run()}>
+        <ChevronsUpDown className="h-4 w-4" />
       </Btn>
       <Btn title="Code block" active={editor.isActive("codeBlock")} onClick={() => editor.chain().focus().toggleCodeBlock().run()}>
         <Code className="h-4 w-4" />
