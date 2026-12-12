@@ -109,7 +109,11 @@ export function Toolbar({
       return;
     }
     if (result.provider === "youtube") {
-      editor.commands.setYoutubeVideo({ src: url });
+      // Shorts are portrait: 360x640 gets the 9:16 frame in globals.css.
+      const isShort = /youtube\.com\/shorts\//i.test(url);
+      editor.commands.setYoutubeVideo(
+        isShort ? { src: url, width: 360, height: 640 } : { src: url },
+      );
       return;
     }
     editor
