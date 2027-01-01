@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { createAdminClient } from "@/utils/supabase/admin";
 import { requireUser, teamClient } from "@/lib/auth";
@@ -8,6 +9,8 @@ import { slugify } from "@/lib/slug";
 import { renderPostHtml } from "@/lib/sanitize";
 import { PREVIEW } from "@/lib/preview";
 import type { Json } from "@/lib/database.types";
+import { researchClient, type PostAccess } from "@/lib/research/types";
+import { hasImage, hasPublicImage, imageWarning, researchImageUrl } from "@/lib/research/images";
 
 // Slug uniqueness is global (posts.slug has a UNIQUE constraint), but a normal
 // RLS-scoped client can't see other authors' drafts, so two authors would both
@@ -56,7 +59,7 @@ export async function createDraft() {
 // Check ownership before every operation, including writes to post_tags.
 async function editablePost(id: string) {
   const profile = await requireUser();
-  const db = await teamClient();
+  const db = researchClient(await teamClient());
   const { data } = await db.from("posts").select("author_id").eq("id", id).single();
   if (!data || (data.author_id !== profile.id && profile.role !== "admin")) {
     throw new Error("Post not found");
@@ -64,9 +67,37 @@ async function editablePost(id: string) {
   return db;
 }
 
+function checkAccess(access: PostAccess) {
+  if (access !== "members" && access !== "public") throw new Error("Invalid access");
+}
+
+// Access changes are explicit. A delayed autosave from an older tab must
+// never turn a members post public or save private edits into a public row.
+export async function changePostAccess(id: string, expected: PostAccess, next: PostAccess) {
+  const db = await editablePost(id);
+  checkAccess(expected);
+  checkAccess(next);
+  const { data: post } = await db.from("posts")
+    .select("access, content_html, content_json, cover_image_url, updated_at")
+    .eq("id", id).single();
+  const conflict = "The post changed. Reload it before changing access.";
+  if (!post || post.access !== expected) return conflict;
+  if (hasImage(post.content_json) || /<img\b/i.test(post.content_html ?? "")) return imageWarning[next];
+  if (next === "members" && post.cover_image_url?.includes("/api/draft-media/")) {
+    return "Replace the imported cover with a public cover or remove it first.";
+  }
+  const { error } = await db.from("posts").update({ access: next })
+    .eq("id", id).eq("access", expected).eq("updated_at", post.updated_at).select("id").single();
+  // The trigger also inspects JSON outside the editor's normal content tree.
+  if (error) return error.message === imageWarning[next] ? imageWarning[next] : conflict;
+  revalidatePath("/", "layout");
+  return null;
+}
+
 export async function savePost(
   id: string,
   input: {
+    access: PostAccess;
     title: string;
     excerpt: string | null;
     cover_image_url: string | null;
@@ -74,6 +105,10 @@ export async function savePost(
   },
 ) {
   const supabase = await editablePost(id);
+  checkAccess(input.access);
+  if (input.access === "members" && hasPublicImage(id, input.content_json)) {
+    return { error: "Remove pasted pictures and use Upload image to keep them private." };
+  }
 
   // Keep the slug in sync with the title while still a draft; freeze it once
   // published so shared links never break.
@@ -83,8 +118,9 @@ export async function savePost(
     .eq("id", id)
     .single();
 
+  if (!current) throw new Error("Post not found");
   const slug =
-    current?.status === "draft"
+    current.status === "draft"
       ? await uniqueSlug(input.title || "untitled", id)
       : undefined;
 
@@ -95,9 +131,11 @@ export async function savePost(
       excerpt: input.excerpt,
       cover_image_url: input.cover_image_url,
       content_json: input.content_json,
-      ...(slug ? { slug } : {}),
+      // An unpublished draft can still carry the former public images in
+      // rendered HTML. Publish regenerates it from the saved editor state.
+      ...(slug ? { slug, content_html: null } : {}),
     })
-    .eq("id", id);
+    .eq("id", id).eq("status", current.status).eq("access", input.access).select("id").single();
 
   if (error) throw new Error(error.message);
   return { slug };
@@ -138,16 +176,20 @@ export async function setPostTags(postId: string, tagNames: string[]) {
   }
 }
 
-export async function publishPost(id: string) {
+export async function publishPost(id: string, access: PostAccess) {
   const supabase = await editablePost(id);
+  checkAccess(access);
 
   const { data: post, error: fetchErr } = await supabase
     .from("posts")
-    .select("slug, content_json, published_at")
-    .eq("id", id)
+    .select("content_json, published_at, updated_at")
+    .eq("id", id).eq("access", access)
     .single();
   if (fetchErr || !post) throw new Error(fetchErr?.message ?? "Post not found");
 
+  if (access === "members" && hasPublicImage(id, post.content_json)) {
+    throw new Error("Remove public pictures before publishing");
+  }
   const html = renderPostHtml(post.content_json);
 
   const { error } = await supabase
@@ -157,22 +199,14 @@ export async function publishPost(id: string) {
       content_html: html,
       published_at: post.published_at ?? new Date().toISOString(),
     })
-    .eq("id", id);
+    .eq("id", id).eq("access", access).eq("updated_at", post.updated_at).select("id").single();
   if (error) throw new Error(error.message);
 
-  revalidatePath("/");
-  revalidatePath(`/posts/${post.slug}`);
-  revalidatePath("/dashboard");
+  revalidatePath("/", "layout");
 }
 
 export async function unpublishPost(id: string) {
   const supabase = await editablePost(id);
-
-  const { data: post } = await supabase
-    .from("posts")
-    .select("slug")
-    .eq("id", id)
-    .single();
 
   const { error } = await supabase
     .from("posts")
@@ -180,39 +214,45 @@ export async function unpublishPost(id: string) {
     .eq("id", id);
   if (error) throw new Error(error.message);
 
-  revalidatePath("/");
-  if (post) revalidatePath(`/posts/${post.slug}`);
-  revalidatePath("/dashboard");
+  revalidatePath("/", "layout");
 }
 
 export async function deletePost(id: string) {
   const supabase = await editablePost(id);
 
-  const { data: post } = await supabase
-    .from("posts")
-    .select("slug, status")
-    .eq("id", id)
-    .single();
-
   const { error } = await supabase.from("posts").delete().eq("id", id);
   if (error) throw new Error(error.message);
 
-  revalidatePath("/");
-  if (post?.status === "published") revalidatePath(`/posts/${post.slug}`);
-  revalidatePath("/dashboard");
+  revalidatePath("/", "layout");
   redirect("/dashboard");
 }
 
-export async function prepareImage(extension: string, postId?: string) {
+export async function prepareImage(extension: string, postId?: string, access?: PostAccess, cover = false) {
   if (PREVIEW) throw new Error("Uploads disabled");
   const profile = await requireUser();
   if (!/^(png|jpe?g|gif|webp)$/i.test(extension)) throw new Error("Unsupported image");
+  const file = randomUUID() + "." + extension.toLowerCase();
+  let bucket = "post-media";
+  let path = profile.id + "/avatar-" + file;
+  let privateUrl: string | null = null;
   if (postId) {
     if (!/^[a-f0-9-]{36}$/i.test(postId)) throw new Error("Invalid post");
-    await editablePost(postId);
+    const db = await editablePost(postId);
+    if (!access) throw new Error("Missing access");
+    checkAccess(access);
+    const { data: post } = await db.from("posts").select("access").eq("id", postId).single();
+    if (post?.access !== access) throw new Error("Reload the post before uploading");
+    // The teaser cover is deliberately public. Body uploads use the saved
+    // audience and never obtain a public storage URL for a members post.
+    if (post.access === "members" && cover !== true) {
+      bucket = "research-media";
+      path = postId + "/" + file;
+      privateUrl = researchImageUrl(postId, file);
+    } else {
+      path = profile.id + "/" + postId + "/" + file;
+    }
   }
-  const path = profile.id + "/" + (postId ? postId + "/" : "avatar-") + crypto.randomUUID() + "." + extension;
-  const { data, error } = await createAdminClient().storage.from("post-media").createSignedUploadUrl(path);
+  const { data, error } = await createAdminClient().storage.from(bucket).createSignedUploadUrl(path);
   if (error || !data) throw new Error("Upload unavailable");
-  return { path, token: data.token };
+  return { bucket, path, privateUrl, token: data.token };
 }

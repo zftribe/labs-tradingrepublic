@@ -57,10 +57,12 @@ export function Toolbar({
   editor,
   onPickImage,
   uploading,
+  membersOnly,
 }: {
   editor: Editor | null;
   onPickImage: () => void;
   uploading: boolean;
+  membersOnly: boolean;
 }) {
   const [, setTick] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
@@ -180,9 +182,11 @@ export function Toolbar({
       <Btn title="Link" active={editor.isActive("link")} onClick={setLink}>
         <LinkIcon className="h-4 w-4" />
       </Btn>
-      <Btn title="Image from URL" onClick={addImageByUrl}>
-        <ImagePlus className="h-4 w-4" />
-      </Btn>
+      {!membersOnly && (
+        <Btn title="Image from URL" onClick={addImageByUrl}>
+          <ImagePlus className="h-4 w-4" />
+        </Btn>
+      )}
       <Btn title="Upload image" disabled={uploading} onClick={onPickImage}>
         <ImageUp className="h-4 w-4" />
       </Btn>

@@ -24,6 +24,12 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   images: {
+    // Never let the shared image cache fetch a cookie-protected route.
+    localPatterns: [
+      { pathname: "/tr-logo.png" },
+      { pathname: "/tr-logo-nobg.png" },
+      { pathname: "/_next/static/media/**" },
+    ],
     remotePatterns: supabaseHost
       ? [
           {
@@ -35,7 +41,16 @@ const nextConfig: NextConfig = {
       : [],
   },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    const privateHeaders = [
+      { key: "Cache-Control", value: "private, no-store" },
+      { key: "X-Robots-Tag", value: "noindex, nofollow" },
+    ];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      ...["/research/:path*", "/citizen", "/api/research-media/:path*"].map(
+        source => ({ source, headers: privateHeaders }),
+      ),
+    ];
   },
 };
 

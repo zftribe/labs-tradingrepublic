@@ -3,7 +3,7 @@ import Image from "next/image";
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-export function SiteHeader() {
+export function SiteHeader({ signedIn = false }: { signedIn?: boolean } = {}) {
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-background/80 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-3xl items-center justify-between px-4">
@@ -30,9 +30,11 @@ export function SiteHeader() {
               <Search className="h-4 w-4" />
             </Link>
           </Button>
-          <Button asChild variant="ghost" size="sm">
+          {signedIn ? <form method="post" action="/auth/signout">
+            <Button type="submit" variant="ghost" size="sm" className="min-h-11">Sign out</Button>
+          </form> : <Button asChild variant="ghost" size="sm">
             <Link href="/login">Sign in</Link>
-          </Button>
+          </Button>}
         </div>
       </div>
     </header>

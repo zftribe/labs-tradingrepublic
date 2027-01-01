@@ -48,6 +48,7 @@ export default async function SearchPage({
           "id, title, slug, excerpt, cover_image_url, published_at, author_id",
         )
         .eq("status", "published")
+        .eq("access", "public")
         .or(`title.ilike.%${safe}%,excerpt.ilike.%${safe}%`)
         .order("published_at", { ascending: false })
         .limit(30);

@@ -138,19 +138,11 @@ export async function adminUnpublishPost(formData: FormData) {
   if (!id) return;
 
   const admin = createAdminClient();
-  const { data: post } = await admin
-    .from("posts")
-    .select("slug")
-    .eq("id", id)
-    .single();
-
   const { error } = await admin
     .from("posts")
     .update({ status: "draft" })
     .eq("id", id);
   if (error) throw new Error(error.message);
 
-  revalidatePath("/");
-  if (post) revalidatePath(`/posts/${post.slug}`);
-  revalidatePath("/admin/posts");
+  revalidatePath("/", "layout");
 }
