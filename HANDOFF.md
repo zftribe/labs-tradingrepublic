@@ -1,5 +1,7 @@
 # TR Labs handoff
 
+2027-01-01 | Codex | codex/labs-release-join | HQ #286 | Local F8 fixture fix from bddd462c. Both covers use HTTPS public post-media URLs and local fixture PNG responses. Next patterns unchanged. Node 24 passed 139 tests across 10 Labs suites including the stats DB rerun, plus lint on both scripts. Capture passed image checks before spawn EPERM at Next startup. Ops still needs to run browser pictures, membership landings and Node 20. No push or PR.
+
 2027-01-01 | Codex | codex/labs-release-join | HQ #286 | PREPARED locally from 4d57e7a. M2-M7 and L1/L2/L4 added to I1-I4, F1-F8 and D1. Node 24 passed 138 tests, TypeScript and ESLint. Recheck unreleased 0005 and 0006 with Ops before applying. Browser capture blocked at fork (spawn EPERM). Ops owns pictures, membership landings, Node 20 and review. No push or live changes.
 
 2027-01-01 | Codex | codex/labs-release-join | HQ #286 | PREPARED locally. Joined research and stats I1-I4, capture and editor fixes F1-F8, Discord moderation re-check and 0004 session revocation D1. Node 24 passed 133 tests, types and lint. Ops to run pictures and membership landings (spawn EPERM), Node 20 and Vercel Preview checks.

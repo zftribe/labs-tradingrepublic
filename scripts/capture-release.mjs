@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { join, parse, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { runInNewContext } from "node:vm";
 import { setTimeout as delay } from "node:timers/promises";
 
 const require = createRequire(import.meta.url);
@@ -23,6 +24,9 @@ const now = new Date().toISOString();
 const ago = age => new Date(Date.parse(now) - age * 86400000).toISOString();
 const day = age => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila" }).format(new Date(ago(age)));
 const id = randomUUID();
+const storageOrigin = "https://" + host;
+const cover = postId => storageOrigin + "/storage/v1/object/public/post-media/" +
+  author + "/" + postId + "/" + randomUUID() + ".png";
 const media = id + "/" + randomUUID() + ".png";
 const src = "/api/research-media/" + media;
 const intro = "Volume picked up as the index returned to last week’s high. Most of the move came in the final hour.";
@@ -33,7 +37,7 @@ const post = {
   id, author_id: author, slug: "weekly-notes", title: "A closer look at the weekly breakout",
   access: "members", status: "published", published_at: ago(6), updated_at: now,
   excerpt: "The index broke out on Friday. Did the rest of the market follow?",
-  cover_image_url: "/sample-range.png",
+  cover_image_url: cover(id),
   content_html: '<h2>Inside the move</h2><p>' + intro + '</p><img src="' + src + '" alt="Hourly volume"><h2>What to watch</h2><ul>' +
     points.map(p => "<li>" + p + "</li>").join("") + "</ul>",
   content_json: { type: "doc", content: [heading("Inside the move"), paragraph(intro),
@@ -58,10 +62,40 @@ const notes = [
     ["Volume at the close", "Where the last hour made the difference."],
     ["The first pullback", "Two signs that buyers are still active."],
   ].map(([title, excerpt], i) => ({ title, excerpt, slug: "note-" + i, published_at: ago(14 + i * 7),
-    cover_image_url: i === 0 ? "/sample-breadth.png" : null })),
+    cover_image_url: i === 0 ? cover(randomUUID()) : null })),
 ];
 const saves = [];
 const charts = new Map();
+export async function checkFixtureImages() {
+  const ts = require("typescript");
+  const { hasLocalMatch } = require("next/dist/shared/lib/match-local-pattern");
+  const { hasRemoteMatch } = require("next/dist/shared/lib/match-remote-pattern");
+  // Evaluate the project's actual patterns with only the fake Supabase host.
+  const config = await readFile("next.config.ts", "utf8");
+  const context = { exports: {}, URL, process: { env: { NEXT_PUBLIC_SUPABASE_URL: "http://" + host } } };
+  runInNewContext(ts.transpileModule(config, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, context);
+  const { localPatterns, remotePatterns } = context.exports.default.images;
+  function check(url) {
+    const allowed = url.startsWith("/") && !url.startsWith("//")
+      ? hasLocalMatch(localPatterns, url)
+      : hasRemoteMatch([], remotePatterns, new URL(url));
+    assert.ok(allowed, "Fixture image outside next.config.ts patterns: " + url);
+  }
+  function checkNode(node) {
+    if (node.type === "image" && node.attrs.src !== src) check(node.attrs.src);
+    node.content?.forEach(checkNode);
+  }
+  for (const item of [...catalog, ...notes]) {
+    if (item.cover_image_url) check(item.cover_image_url);
+    // Only the authenticated body picture bypasses next/image.
+    if (item.content_json) checkNode(item.content_json);
+    for (const [, url] of (item.content_html ?? "").matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["']/gi)) {
+      if (url !== src) check(url);
+    }
+  }
+}
 async function prepareCharts() {
   const sharp = require("sharp");
   for (const [path, values] of [
@@ -146,6 +180,8 @@ async function fixture(req, res) {
     }));
   }
   if (pathname === "/rest/v1/rpc/stats_write") return send(null);
+  const png = charts.get(storageOrigin + pathname);
+  if (png) return res.writeHead(200, { "Content-Type": "image/png" }).end(png);
   if (pathname === "/storage/v1/object/research-media/" + media ||
       pathname === "/storage/v1/object/authenticated/research-media/" + media) {
     return res.writeHead(200, { "Content-Type": "image/png" }).end(charts.get(src));
@@ -215,7 +251,7 @@ export function verifyLandings(landings) {
   assert.deepEqual(landings, [360, 1280].map(width => ({ width, url: membership, status: 200 })));
 }
 
-async function pictures(browser, origin, out) {
+async function pictures(browser, origin, out, covers) {
   const errors = [], measurements = [], landings = [];
   for (const width of [360, 820, 1280]) {
     const context = await browser.newContext({
@@ -234,9 +270,11 @@ async function pictures(browser, origin, out) {
     await context.route("**/*", async route => {
       const request = route.request();
       const url = new URL(request.url());
+      // Serve only the exact covers fetched from loopback storage before startup.
+      const image = url.origin === origin && url.pathname === "/_next/image"
+        ? url.searchParams.get("url") : url.href;
+      if (covers.has(image)) return route.fulfill({ contentType: "image/png", body: covers.get(image) });
       if (url.origin === origin) {
-        const path = url.pathname === "/_next/image" ? url.searchParams.get("url") : url.pathname;
-        if (path !== src && charts.has(path)) return route.fulfill({ contentType: "image/png", body: charts.get(path) });
         return route.continue();
       }
       if (allowPlans && request.isNavigationRequest() && url.href.split("#")[0] === membership.split("#")[0]) {
@@ -465,6 +503,7 @@ async function run() {
   assert.ok(process.argv[2], "Supply an output directory");
   const out = resolve(process.argv[2]);
   await mkdir(out, { recursive: true });
+  await checkFixtureImages();
   const fonts = await offlineFonts(out);
   await prepareCharts();
   const { chromium } = require(process.env.TR_LABS_TEST_PLAYWRIGHT || "playwright");
@@ -473,6 +512,19 @@ async function run() {
   let dev;
   try {
     const port = await listen(db);
+    const dbOrigin = "http://" + host + ":" + port;
+    const covers = new Map();
+    for (const { cover_image_url: url } of notes) {
+      if (!url) continue;
+      const response = await fetch(dbOrigin + new URL(url).pathname, { redirect: "error" });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-type"), "image/png");
+      const body = Buffer.from(await response.arrayBuffer());
+      assert.deepEqual(body, charts.get(url));
+      covers.set(url, body);
+    }
+    assert.equal(covers.size, 2);
+    console.log("Fixture cover patterns and storage responses passed");
     const probe = createServer();
     const appPort = await listen(probe);
     await new Promise(ok => probe.close(ok));
@@ -480,7 +532,7 @@ async function run() {
     dev = fork(new URL(import.meta.url), ["--dev", String(appPort)], {
       env: {
         ...process.env, NEXT_TELEMETRY_DISABLED: "1", NEXT_IGNORE_INCORRECT_LOCKFILE: "1", NEXT_FONT_GOOGLE_MOCKED_RESPONSES: fonts,
-        NEXT_PUBLIC_SUPABASE_URL: "http://" + host + ":" + port, NEXT_PUBLIC_SITE_URL: origin,
+        NEXT_PUBLIC_SUPABASE_URL: dbOrigin, NEXT_PUBLIC_SITE_URL: origin,
         NEXT_PUBLIC_SUPABASE_ANON_KEY: randomUUID(), SUPABASE_SERVICE_ROLE_KEY: randomUUID(),
         DISCORD_CLIENT_ID: "example", DISCORD_CLIENT_SECRET: key, NEXT_PUBLIC_PREVIEW_MODE: "false",
       },
@@ -507,7 +559,7 @@ async function run() {
     }
     console.log("Research access checks passed");
     browser = await chromium.launch();
-    await pictures(browser, origin, out);
+    await pictures(browser, origin, out, covers);
   } finally {
     await browser?.close();
     if (dev?.connected) dev.send("close");

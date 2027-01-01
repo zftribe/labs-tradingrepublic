@@ -1,10 +1,11 @@
 import test from "node:test";
-import { report, smallTargets, verifyLandings } from "./capture-release.mjs";
+import { checkFixtureImages, report, smallTargets, verifyLandings } from "./capture-release.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const read = file => readFileSync(file, "utf8");
 const capture = read("scripts/capture-release.mjs");
+test("F8 fixture images match the current Next image patterns", checkFixtureImages);
 const layout = read("app/layout.tsx");
 
 test("F1 capture never changes image loading before hydration", () => {
