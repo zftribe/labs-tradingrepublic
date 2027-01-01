@@ -21,10 +21,11 @@ const route = compile("app/api/view/route.ts");
 
 function fixture(team = null) {
   const writes = [];
+  let lookups = 0;
   let time = Date.UTC(2025, 0, 1);
   const imports = {
     "node:crypto": crypto, "server-only": {},
-    "@/lib/auth": { teamIdentity: async () => team },
+    "@/lib/auth": { teamIdentity: async () => { lookups++; return team; } },
     "@/lib/stats/store": { recordEvent: async event => {
       writes.push(structuredClone(event));
       return event.kind === "end" ? "counted" : id;
@@ -55,7 +56,8 @@ function fixture(team = null) {
       },
     }));
   }
-  return { send, writes, advance: ms => { time += ms; } };
+  return { send, writes, advance: ms => { time += ms; },
+    lookups: () => lookups, signOut: () => { team = null; } };
 }
 
 test("forged country, author, title and visitor never enter the write", async () => {
@@ -76,7 +78,6 @@ for (const [reason, headers] of Object.entries({
   automated: { "user-agent": "Mozilla/5.0 HeadlessChrome/123" },
   prefetch: { purpose: "prefetch" },
   origin: { origin: "https://example.test.invalid" },
-  "past team session": { cookie: "other=1; labs_skip=1" },
 })) {
   test("ignore " + reason, async () => {
     const { send, writes } = fixture();
@@ -85,15 +86,44 @@ for (const [reason, headers] of Object.entries({
   });
 }
 
-test("team sessions write only the persistent exclusion cookie", async () => {
-  const { send, writes } = fixture({ id: crypto.randomUUID(), discord: true });
-  const response = await send();
-  assert.deepEqual(writes, []);
-  const cookie = response.headers.get("set-cookie");
-  assert.match(cookie, /^labs_skip=1;/);
-  assert.match(cookie, /Max-Age=[1-9]/i);
-  assert.match(cookie, /HttpOnly/i);
-  assert.match(cookie, /Secure/i);
+for (const name of ["__Host-labs-session", "labs-session", "sb-example-auth-token", "sb-example-auth-token.0"]) {
+  test("verified team session issues a signed exclusion surviving sign-out via " + name, async () => {
+    const { send, writes, lookups, signOut } = fixture({ id: crypto.randomUUID(), discord: name.includes("labs") });
+    const response = await send(post, { cookie: "other=1; " + name + "=example" });
+    assert.equal(lookups(), 1);
+    assert.deepEqual(writes, []);
+    const cookie = response.headers.get("set-cookie");
+    assert.match(cookie, /^labs_skip=[a-f0-9]{64};/);
+    assert.match(cookie, /Max-Age=[1-9]/i);
+    assert.match(cookie, /HttpOnly/i);
+    assert.match(cookie, /Secure/i);
+    signOut();
+    const [marker] = cookie.split(";");
+    await send(post, { cookie: marker });
+    assert.deepEqual(writes, [], "the server-issued cookie excludes later views");
+    await send(post, { cookie: marker.slice(0, -1) + (marker.endsWith("a") ? "b" : "a") });
+    assert.equal(writes.length, 1, "modified cookie cannot exclude a view");
+    assert.equal(lookups(), 1);
+  });
+}
+
+test("a reader session is checked and counted without setting an exclusion", async () => {
+  // teamIdentity resolves to null for a signed-in reader.
+  const { send, writes, lookups } = fixture(null);
+  const response = await send(post, { cookie: "__Host-labs-session=reader" });
+  assert.equal(lookups(), 1);
+  assert.equal(writes.length, 1);
+  assert.equal(response.headers.get("set-cookie"), null);
+});
+
+test("no session and forged exclusions count without any identity lookup", async () => {
+  const { send, writes, lookups } = fixture();
+  for (const headers of [{}, { cookie: "other=1; labs_skip=1" }, { cookie: "labs_skip=" + "a".repeat(64) }]) {
+    const response = await send(post, headers);
+    assert.equal(response.headers.get("set-cookie"), null);
+  }
+  assert.equal(lookups(), 0);
+  assert.equal(writes.length, 3);
 });
 
 test("valid JSON above the byte limit without a Content-Length is rejected", async () => {

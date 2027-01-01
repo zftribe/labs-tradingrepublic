@@ -54,7 +54,7 @@ async function payload(request: Request) {
 }
 
 type Dependencies = {
-  team: () => Promise<unknown>;
+  excludeTeam: () => Promise<Response | null>;
   write: (event: Json) => Promise<string | null>;
   secret: string;
 };
@@ -62,7 +62,7 @@ type Dependencies = {
 const ignored = () => new Response(null, { status: 204 });
 const automation = /bot|crawler|spider|headless|phantomjs|playwright|puppeteer|selenium|lighthouse|facebookexternalhit|facebookcatalog|curl\/|wget\/|python-requests|slurp|preview|scrapy|monitoring|postmanruntime/i;
 
-export async function countView(request: Request, { team, write, secret }: Dependencies) {
+export async function countView(request: Request, { excludeTeam, write, secret }: Dependencies) {
   try {
     const { headers } = request;
     const site = headers.get("sec-fetch-site");
@@ -72,17 +72,12 @@ export async function countView(request: Request, { team, write, secret }: Depen
         !/^application\/json(?:;|$)/i.test(headers.get("content-type") ?? "") ||
         headers.has("next-router-prefetch") ||
         /prefetch|prerender/i.test([headers.get("purpose"), headers.get("sec-purpose")].join(" ")) ||
-        !agent || automation.test(agent) ||
-        /(?:^|;\s*)labs_skip=1(?:;|$)/.test(headers.get("cookie") ?? "")) return ignored();
+        !agent || automation.test(agent)) return ignored();
 
     const body = await payload(request);
     if (!body) return ignored();
-    if (await team()) {
-      const response = ignored();
-      response.headers.set("Set-Cookie",
-        "labs_skip=1; Max-Age=34560000; Path=/; HttpOnly; SameSite=Lax; Secure");
-      return response;
-    }
+    const exclusion = await excludeTeam();
+    if (exclusion) return exclusion;
     if (!secret) return ignored();
 
     // Domain-separated inputs. Only a keyed digest reaches the daily salt in SQL.
