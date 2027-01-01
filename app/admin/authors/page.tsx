@@ -1,96 +1,117 @@
 import { requireAdmin, teamIdentity } from "@/lib/auth";
-import { createAdminClient } from "@/utils/supabase/admin";
-import { Badge } from "@/components/ui/badge";
-import { Card } from "@/components/ui/card";
 import { PREVIEW, previewAuthors } from "@/lib/preview";
+import { createAdminClient } from "@/utils/supabase/admin";
+import { format, getAuthors } from "@/components/stats/parts";
+import { Empty, Failed } from "@/components/stats/states";
+import s from "@/components/stats/stats.module.css";
 import { InviteForm } from "./invite-form";
 import { AuthorActions } from "./author-actions";
 
 export const metadata = { title: "Authors" };
 
-export default async function AuthorsPage() {
-  const me = await requireAdmin();
-
-  const confirmPassword = !PREVIEW && Boolean((await teamIdentity())?.discord);
-
-  let rows: {
-    id: string;
-    email: string;
-    role: "admin" | "author";
-    displayName: string | null;
-    lastSignIn: string | null | undefined;
-  }[];
-
+// Pending invites can be absent from the stats report. Keep the account
+// directory as the source of role actions, even if the count is unavailable.
+async function directory() {
   if (PREVIEW) {
-    rows = previewAuthors;
-  } else {
-    const admin = createAdminClient();
-    const {
-      data: { users },
-    } = await admin.auth.admin.listUsers({ perPage: 1000 });
-    const { data: profiles } = await admin
-      .from("profiles")
-      .select("id, role, display_name");
-    const profileById = new Map((profiles ?? []).map((p) => [p.id, p]));
-
-    rows = users
-      .map((u) => ({
-        id: u.id,
-        email: u.email ?? "—",
-        role: profileById.get(u.id)?.role ?? ("author" as const),
-        displayName: profileById.get(u.id)?.display_name ?? null,
-        lastSignIn: u.last_sign_in_at,
-      }))
-      .sort((a, b) => a.email.localeCompare(b.email));
+    return previewAuthors.map(({ id, role, lastSignIn }, i) => ({
+      id, role, lastSignIn, displayName: null, email: `writer${i + 1}@example.test`,
+    }));
   }
 
+  const admin = createAdminClient();
+  const [accounts, profiles] = await Promise.all([
+    admin.auth.admin.listUsers({ perPage: 1000 }),
+    admin.from("profiles").select("id, role, display_name"),
+  ]);
+  if (accounts.error || profiles.error) throw new Error("Directory unavailable");
+  const byId = new Map(profiles.data.map((profile) => [profile.id, profile]));
+  return accounts.data.users
+    .map((user) => ({
+      id: user.id,
+      email: user.email ?? "—",
+      role: byId.get(user.id)?.role ?? ("author" as const),
+      displayName: byId.get(user.id)?.display_name ?? null,
+      lastSignIn: user.last_sign_in_at,
+    }))
+    .sort((a, b) => a.email.localeCompare(b.email));
+}
+
+export default async function AuthorsPage() {
+  const me = await requireAdmin();
+  const confirmPassword = !PREVIEW && Boolean((await teamIdentity())?.discord);
+  const [accounts, authors] = await Promise.all([
+    directory().catch(() => null),
+    getAuthors(me.id).catch(() => null),
+  ]);
+  const stats = new Map(authors?.map((author) => [author.id, author]));
+
   return (
-    <main className="mx-auto w-full max-w-3xl px-4 py-8">
-      <h1 className="mb-6 font-display text-2xl font-bold">
-        Authors &amp; admins
-      </h1>
+    <main className={s.page}>
+      <div className={s.head}>
+        <div>
+          <h1>Authors</h1>
+          <p className={s.mut}>Add a writer by email. They only see their own posts.</p>
+        </div>
+        <details className="open:w-full">
+          <summary className={`${s.btn} ${s.gold} w-fit`}>Add an author</summary>
+          <fieldset disabled={PREVIEW} className={`${s.card} mt-3`}>
+            <InviteForm confirmPassword={confirmPassword} />
+            <p className={`${s.mut} mt-2 text-sm`}>
+              Send the copied link to the writer. They set a password and join as an author.
+            </p>
+          </fieldset>
+        </details>
+      </div>
 
-      <Card className="mb-8 p-5">
-        <InviteForm confirmPassword={confirmPassword} />
-        <p className="mt-2 text-xs text-muted-foreground">
-          Generates a secure invite link and copies it to your clipboard, share
-          it with the author however you like. They set a password and join as
-          an author; promote to admin below.
-        </p>
-      </Card>
-
-      <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border">
-        {rows.map((row) => (
-          <li
-            key={row.id}
-            className="flex flex-wrap items-center justify-between gap-4 px-4 py-3"
-          >
-            <div className="min-w-0">
-              <p className="truncate font-medium">
-                {row.displayName ?? row.email}
-              </p>
-              <p className="truncate text-xs text-muted-foreground">
-                {row.email}
-                {!row.lastSignIn && " · invite pending"}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <Badge
-                variant={row.role === "admin" ? "default" : "secondary"}
-                className="capitalize"
-              >
-                {row.role}
-              </Badge>
-              <AuthorActions
-                confirmPassword={confirmPassword}
-                userId={row.id}
-                role={row.role}
-                isSelf={row.id === me.id}
-              />
-            </div>
-          </li>
-        ))}
-      </ul>
+      {(!accounts || !authors) && <Failed href="/admin/authors" />}
+      {accounts?.length === 0 && <Empty>No authors yet.</Empty>}
+      {accounts && accounts.length > 0 && (
+        <section className={s.card} aria-label="Authors and admins">
+          <ul className={s.list}>
+            {accounts.map((row) => {
+              const counts = stats.get(row.id);
+              const name = row.displayName || counts?.name;
+              const self = row.id === me.id;
+              const actions = (
+                <AuthorActions
+                  confirmPassword={confirmPassword}
+                  userId={row.id}
+                  role={row.role}
+                  isSelf={self}
+                />
+              );
+              return (
+                <li className={s.it} key={row.id}>
+                  <div>
+                    <b>{name || row.email}</b>
+                    {counts && (
+                      <small className="block">
+                        {format(counts.published)} published, {format(counts.drafts)} {counts.drafts === 1 ? "draft" : "drafts"}
+                        {" · "}{format(counts.views)} {counts.views === 1 ? "view" : "views"} in 30 days
+                      </small>
+                    )}
+                    <small className="block">
+                      {name && row.email}
+                      {!row.lastSignIn && (name ? " · invite pending" : "Invite pending")}
+                    </small>
+                  </div>
+                  <span className={row.role === "admin" ? `${s.tag} ${s.g}` : s.tag}>
+                    {row.role === "admin" ? "Admin" : "Author"}
+                  </span>
+                  {self ? actions : (
+                    <details className="open:w-full">
+                      <summary className={`${s.btn} w-fit`} aria-label={`Change access for ${name || row.email}`}>
+                        Change
+                      </summary>
+                      <fieldset disabled={PREVIEW} className="mt-3">{actions}</fieldset>
+                    </details>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
     </main>
   );
 }
