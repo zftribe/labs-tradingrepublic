@@ -32,7 +32,7 @@ test("Research migration, teaser access, media and undo", async t => {
     create function auth.uid() returns uuid language sql as $$
       select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
     $$;
-    create function auth.jwt() returns jsonb language sql as $$ select null::jsonb $$;
+    create function auth.jwt() returns jsonb language sql as $$ select nullif(current_setting('request.jwt.claims', true), '')::jsonb $$;
     create table storage.buckets(id text primary key, name text, public boolean,
       file_size_limit bigint, allowed_mime_types text[]);
     alter table storage.buckets enable row level security;
@@ -77,6 +77,16 @@ test("Research migration, teaser access, media and undo", async t => {
     const [{ report }] = await rows("select stats_report('" + author + "','30','mine') as report");
     const row = report.posts.find(p => p.id === id);
     assert.deepEqual([row.access, row.views, row.readEnd], ["members", 1, 1]);
+    for (let i = 0; i < 10; i++) await write({ ...view, kind: "home", slug: "" });
+    const publicReceipt = await write({ ...view, slug: "legacy" });
+    await write({ ...view, slug: "legacy" });
+    await write({ ...view, members: true });
+    await db.exec("update labs_stats.receipts set created_at = now() - interval '10 seconds'");
+    assert.equal(await write({ ...end, id: publicReceipt }), "counted");
+    await db.exec("begin; set local request.jwt.claims = '{\"role\":\"service_role\"}'; update profiles set role='admin' where id='" + other + "'");
+    const [site] = await rows("select stats_report('" + other + "','30','site') as data");
+    await db.exec("rollback");
+    assert.deepEqual([site.data.totals.views, site.data.totals.readEnd, site.data.nativePostViews], [14, 2, 4]);
   });
   const privateRead = "select content_html,content_json from posts where slug='research'";
   for (const role of ["anon", "authenticated"]) {

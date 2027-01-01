@@ -189,6 +189,16 @@ test("each day has a labelled button and a table row, with one tab stop and a co
   }
 });
 
+test("Overview excludes ten home views from four post views and two finishes", () => {
+  const report = {
+    totals: { views: 14, readEnd: 2 }, nativePostViews: 4,
+    days: [{ day: "2025-01-02", views: 14 }], countingSince: "2025-01-02",
+  };
+  assert.match(render(parts.ReadEnd, report), /50%.*2 of 4 post views/);
+  assert.equal(parts.counted(report).views, 14);
+  assert.match(render(parts.ReadEnd, { ...report, nativePostViews: 0 }), /Not yet/);
+});
+
 test("Overview suppresses comparisons across the import boundary", async () => {
   const report = await sample().getReport(admin, 30, "site");
   async function overview(imported, previous) {

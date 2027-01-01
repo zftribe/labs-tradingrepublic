@@ -200,11 +200,13 @@ test("Labs stats (set PGLITE_PATH to the local PGlite package)", { skip: !engine
     await service();
     assert.equal(await report(admin, "post", post), null);
     assert.equal((await report()).totals.views, 42);
+    assert.equal((await report()).nativePostViews, 29);
     await clock("2025-02-28 18:01:00");
     assert.equal((await report()).previous, null, "comparison crosses the import boundary");
     await clock("2025-03-01 18:01:00");
     const result = await report();
     assert.equal(result.previous.views, 33);
+    assert.equal(result.nativePostViews, 0);
     assert.equal(result.totals.views, 0);
     assert.equal((await report(admin, "site", null, "all")).previous, null);
   });
@@ -231,6 +233,7 @@ test("Labs stats (set PGLITE_PATH to the local PGlite package)", { skip: !engine
     await assert.rejects(write(batch), /already imported/i);
     const site = await report();
     assert.equal(site.totals.views, 12);
+    assert.equal(site.nativePostViews, 0);
     assert.equal(site.hasPostImports, true);
     assert.equal(site.postsComparable, true);
     const detail = await report(other, "post", second);

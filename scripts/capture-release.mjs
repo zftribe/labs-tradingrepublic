@@ -44,6 +44,7 @@ function report(args) {
     views, viewsAll: 350, visitors: 85, readEnd: 30,
   };
   return {
+    nativePostViews: args.p_scope === "site" ? views : null,
     days, countingSince: days[0].day, hasPostImports: false, postsComparable: true,
     totals: { views, visitors: 85, readEnd: 30 }, newPosts: 1, previousNewPosts: 2,
     previous: prior ? { views: 160, visitors: 100, readEnd: 40 } : null,
@@ -218,6 +219,7 @@ async function pictures(browser, origin, out) {
     await session({ "labs-session": "admin" });
     for (prior of [false, true]) {
       await visit(prior ? "overview-prior" : "overview", "/admin", "Views per day");
+      await page.getByText(/30 of \d+ post views/).waitFor();
       assert.equal((await page.locator("main").innerText()).includes("30 days before"), prior);
       await shot();
     }

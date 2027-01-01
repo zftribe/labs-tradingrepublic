@@ -12,6 +12,7 @@ export type PostRow = {
 export type Report = {
   hasPostImports: boolean; postsComparable: boolean;
   countingSince: string | null;
+  nativePostViews?: number | null; // Site scope only
   totals: Totals; previous: Totals | null; newPosts: number; previousNewPosts: number;
   days: DayCount[]; sources: Share[]; countries: Share[]; devices: Share[]; posts: PostRow[];
 };

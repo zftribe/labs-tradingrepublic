@@ -59,7 +59,7 @@ export function Tile({ label, value, note }: { label: string; value: ReactNode; 
   </div>;
 }
 
-type CountWindow = Pick<Report, "days" | "countingSince">;
+type CountWindow = Pick<Report, "days" | "countingSince" | "nativePostViews">;
 
 export function counted({ days, countingSince }: CountWindow) {
   const native = days.filter(d => countingSince && d.day >= countingSince && !d.imported);
@@ -69,12 +69,14 @@ export function counted({ days, countingSince }: CountWindow) {
 }
 
 export function ReadEnd(report: CountWindow & { totals: Totals }) {
-  const { views, since } = counted(report);
+  const { views: allViews, since } = counted(report);
+  const views = report.nativePostViews ?? allViews;
+  const unit = report.nativePostViews == null ? " views" : " post views";
   const { readEnd } = report.totals;
   const ready = readEnd !== null && views > 0;
   return <Tile label="Read to the end"
     value={ready ? percent(readEnd, views) : "Not yet"}
-    note={ready ? format(readEnd) + " of " + format(views) + " views" + since : "Waiting for reading data"} />;
+    note={ready ? format(readEnd) + " of " + format(views) + unit + since : "Waiting for reading data"} />;
 }
 
 export function RankingRange({ base, all, hasPostImports }: { base: string; all: boolean; hasPostImports: boolean }) {

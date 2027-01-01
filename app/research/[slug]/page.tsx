@@ -52,8 +52,8 @@ export default async function ResearchPost({ params, searchParams }: Props) {
   }
   let body: string | null = null;
   if (profile) {
-    const query = publishedBody();
-    if (profile.role !== "admin") query.eq("author_id", profile.id);
+    let query = publishedBody();
+    if (profile.role !== "admin") query = query.eq("author_id", profile.id);
     const { data } = await query.maybeSingle();
     if (data) body = data.content_html ?? "";
   }

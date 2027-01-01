@@ -41,7 +41,7 @@ function load(file, imports) {
 
 // Exercise the installed Supabase client. Deliberately omit RLS in the HTTP
 // fixture so an omitted application filter is observable independently.
-function fixture(access = "visitor", post = member, profile = null) {
+function fixture(access = "visitor", post = member, profile = null, adminClient) {
   const calls = [];
   const tables = {
     posts: [post, ordinary], research_listing: [post],
@@ -83,7 +83,7 @@ function fixture(access = "visitor", post = member, profile = null) {
     "@/lib/editorial": { featuredSlug: ordinary.slug, shelves: [], readMinutes: () => 1 },
     "@/lib/research/types": load("lib/research/types.ts", {}),
     "@/lib/research/images": load("lib/research/images.ts", {}),
-    "@/utils/supabase/admin": { createAdminClient: () => client },
+    "@/utils/supabase/admin": { createAdminClient: () => adminClient ?? client },
     "@/utils/supabase/public": { createPublicClient: () => client },
     "@/components/editorial-chrome": { EditorialChrome: ({ children }) => children },
     "@/components/editorial.module.css": { default: {} },
@@ -136,6 +136,21 @@ for (const [role, id] of [["admin", "owner"], ["author", "author"]]) {
     }
   });
 }
+
+test("author restriction survives an immutable query builder", async () => {
+  function query(filters = {}) {
+    return {
+      select: () => query(filters),
+      eq: (field, value) => query({ ...filters, [field]: value }),
+      maybeSingle: () => {
+        assert.equal(filters.author_id, "other", "discarded author filter");
+        return { data: null };
+      },
+    };
+  }
+  const { page } = fixture("visitor", member, { role: "author", id: "other" }, { from: () => query() });
+  assert.match(await read(page(article)), /Members only/);
+});
 
 test("another author gets only the locked teaser", async () => {
   const html = await read(fixture("visitor", member, { role: "author", id: "other" }).page(article));

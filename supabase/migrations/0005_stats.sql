@@ -287,6 +287,11 @@ begin
   )
   select jsonb_build_object(
     'countingSince',started,
+    -- Only post views can finish. Keep historical buckets even after deletion.
+    'nativePostViews',case when p_scope = 'site' then (
+      select coalesce(sum(views),0) from labs_stats.daily
+      where bucket like 'post:%' and not imported and day between first_day and today
+    ) end,
     'hasPostImports',exists (select from labs_stats.daily where imported and
       (case when p_scope = 'site' then bucket like 'post:%' else bucket = scope_key end)),
     -- Native writes update both scopes atomically. Compare imported dates too.
