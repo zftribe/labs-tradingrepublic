@@ -1,5 +1,5 @@
 import test from "node:test";
-import { smallTargets, verifyLandings } from "./capture-release.mjs";
+import { report, smallTargets, verifyLandings } from "./capture-release.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
@@ -49,4 +49,50 @@ test("F5 checks record both real membership landings before success", () => {
   assert.ok(capture.includes("verifyLandings(landings);"));
   assert.ok(capture.includes("assert.equal(popup.url(), membership)"));
   assert.ok(capture.includes("maxRedirects: 0"));
+});
+
+test("F4 members image refuses Public with the exact trigger message", () => {
+  const sentence = "Remove members pictures before making this post public.";
+  assert.ok(read("supabase/migrations/0006_research.sql").includes(sentence));
+  assert.ok(capture.includes(sentence));
+  assert.ok(capture.includes('choice.selectOption("public")'));
+  assert.ok(capture.includes('console.error("Blocked host", url.host'));
+});
+
+test("F8 release fixtures reconcile all audiences, publication dates and author totals", () => {
+  const sum = rows => rows.reduce((n, row) => n + row.views, 0);
+  for (const history of [true, false]) {
+    const args = { p_scope: "site", p_range: "30" };
+    const site = report(args, history);
+    assert.equal(site.posts.length, 6);
+    assert.equal(site.posts.filter(p => p.access === "members").length, 1);
+    const authors = [...new Set(site.posts.map(p => p.authorId))];
+    assert.equal(authors.length, 2);
+    assert.equal(sum(authors.map(p_caller => report({ ...args, p_scope: "mine", p_caller }, history).totals)), site.nativePostViews);
+    const native = sum(site.days.filter(d => !d.imported));
+    for (const group of [site.sources, site.devices, site.countries]) assert.equal(sum(group), native);
+    assert.equal(site.sources.length, 5);
+    assert.equal(site.countries.length, 6);
+    assert.equal(site.days.some(d => d.imported), !history);
+    const peak = site.days.reduce((a, b) => a.views > b.views ? a : b);
+    const manila = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila" });
+    assert.ok(site.posts.some(p => manila.format(new Date(p.publishedAt)) === peak.day));
+    for (const p of site.posts) {
+      const single = report({ ...args, p_scope: "post", p_post: p.id }, history);
+      assert.equal(sum(single.days), p.views);
+      assert.equal(sum(single.days.filter(d => d.day < manila.format(new Date(p.publishedAt)))), 0);
+    }
+  }
+});
+
+test("F7 dashboard labels, numbered peaks, invite card and research return link", () => {
+  const overview = read("app/admin/page.tsx");
+  for (const text of ["See all posts", "Authors and admins", "All posts"]) assert.ok(overview.includes(text));
+  assert.match(read("app/admin/posts/page.tsx"), /Updated \{postDate/);
+  assert.match(read("components/stats/post-view.tsx"), /className="block">Numbers for/);
+  const chart = read("components/stats/chart.tsx");
+  assert.match(chart, /className=\{numbered \? s.peak/);
+  assert.match(chart, /numbered && <span/);
+  assert.match(read("app/accept-invite/page.tsx"), /<SignInCard title="Welcome to Labs"/);
+  assert.match(read("app/research/[slug]/page.tsx"), /href="\/research"[^>]*min-h-11[^>]*>ZFT Research<\/Link>\s*<h1/);
 });

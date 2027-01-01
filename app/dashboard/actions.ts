@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { createAdminClient } from "@/utils/supabase/admin";
 import { requireUser, teamClient } from "@/lib/auth";
+import { confirmedAdmin } from "@/lib/confirm-admin";
 import { slugify } from "@/lib/slug";
 import { renderPostHtml } from "@/lib/sanitize";
 import { PREVIEW } from "@/lib/preview";
@@ -57,12 +58,20 @@ export async function createDraft() {
 
 // Admin moderation can open another author's post from /admin/posts.
 // Check ownership before every operation, including writes to post_tags.
-async function editablePost(id: string) {
+const denied = "Confirm your current Labs password and try again.";
+type PostClient = ReturnType<typeof researchClient>;
+function editablePost(id: string): Promise<PostClient>;
+function editablePost(id: string, moderation: { password?: string } | undefined): Promise<PostClient | null>;
+async function editablePost(id: string, moderation?: { password?: string }) {
   const profile = await requireUser();
   const db = researchClient(await teamClient());
   const { data } = await db.from("posts").select("author_id").eq("id", id).single();
   if (!data || (data.author_id !== profile.id && profile.role !== "admin")) {
     throw new Error("Post not found");
+  }
+  if (moderation && data.author_id !== profile.id &&
+      (await confirmedAdmin(moderation.password))?.id !== profile.id) {
+    return null;
   }
   return db;
 }
@@ -73,8 +82,9 @@ function checkAccess(access: PostAccess) {
 
 // Access changes are explicit. A delayed autosave from an older tab must
 // never turn a members post public or save private edits into a public row.
-export async function changePostAccess(id: string, expected: PostAccess, next: PostAccess) {
-  const db = await editablePost(id);
+export async function changePostAccess(id: string, expected: PostAccess, next: PostAccess, password?: string) {
+  const db = await editablePost(id, expected === "members" && next === "public" ? { password } : undefined);
+  if (!db) return denied;
   checkAccess(expected);
   checkAccess(next);
   const { data: post } = await db.from("posts")
@@ -205,8 +215,9 @@ export async function publishPost(id: string, access: PostAccess) {
   revalidatePath("/", "layout");
 }
 
-export async function unpublishPost(id: string) {
-  const supabase = await editablePost(id);
+export async function unpublishPost(id: string, password?: string) {
+  const supabase = await editablePost(id, { password });
+  if (!supabase) return denied;
 
   const { error } = await supabase
     .from("posts")
@@ -217,8 +228,9 @@ export async function unpublishPost(id: string) {
   revalidatePath("/", "layout");
 }
 
-export async function deletePost(id: string) {
-  const supabase = await editablePost(id);
+export async function deletePost(id: string, password?: string) {
+  const supabase = await editablePost(id, { password });
+  if (!supabase) return denied;
 
   const { error } = await supabase.from("posts").delete().eq("id", id);
   if (error) throw new Error(error.message);

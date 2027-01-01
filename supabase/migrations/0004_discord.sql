@@ -12,6 +12,20 @@ create table public.discord_sessions (
   link_id uuid references public.discord_links(id) on delete cascade,
   expires_at timestamptz not null
 );
+-- Keep the link but end all team sessions in the role-change transaction.
+create function public.revoke_discord_on_role_change() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  delete from public.discord_sessions s using public.discord_links l
+    where s.link_id = l.id and l.profile_id = new.id;
+  return new;
+end;
+$$;
+revoke all on function public.revoke_discord_on_role_change() from public;
+create trigger discord_role_change after update of role on public.profiles
+  for each row when (old.role is distinct from new.role)
+  execute function public.revoke_discord_on_role_change();
+
 create index discord_expiry on public.discord_sessions(expires_at);
 create index discord_link_sessions on public.discord_sessions(link_id);
 

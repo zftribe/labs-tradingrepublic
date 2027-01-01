@@ -172,6 +172,8 @@ test("Discord admin needs fresh matching password for each people action", async
       ? { data: { user, session: {} } } : { error: true },
     signOut() {},
   } }) };
+  imports["@/lib/confirm-admin"] = load("lib/confirm-admin.ts", imports);
+  imports["@/app/dashboard/actions"] = {};
   const actions = load("app/admin/actions.ts", imports);
   const target = crypto.randomUUID();
   assert.equal((await actions.createInviteLink(target)).ok, false);
@@ -225,6 +227,7 @@ test("server refuses another author's edits, tag changes, uploads and deletion",
   imports["@/lib/research/images"] = {};
   imports["@/lib/slug"] = {};
   imports["@/lib/sanitize"] = {};
+  imports["@/lib/confirm-admin"] = {};
   const actions = load("app/dashboard/actions.ts", imports);
   for (const action of ["savePost", "setPostTags", "publishPost", "unpublishPost", "deletePost"]) {
     await assert.rejects(actions[action](id), /Post not found/);
@@ -423,4 +426,16 @@ test("sign-out expires every cookie before either delete and finishes both even 
       table: "discord_sessions", field: "digest", digest: discord.hash(name), cleared: true,
     })));
   }
+});
+
+test("D1 team sessions last eight hours and Disconnect removes the link and session cookie", async () => {
+  const { discord, start, imports, rows, cookies, auth } = fixture([], "admin");
+  await discord.finishDiscord(start(), null);
+  assert.equal(cookies.get("labs-session").options.maxAge, 28800);
+  assert.equal(Date.parse(rows.discord_sessions[0].expires_at) - imports.Clock.now(), 28800000);
+  const { disconnectDiscord } = load("app/dashboard/account/actions.ts", imports);
+  await assert.rejects(disconnectDiscord(), /login/);
+  assert.equal(rows.discord_links.length, 0);
+  assert.equal(cookies.get("labs-session").options.maxAge, 0);
+  await assert.rejects(auth.requireUser(), /login/);
 });

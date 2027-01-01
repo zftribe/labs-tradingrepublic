@@ -20,43 +20,107 @@ const profiles = [
   { id: randomUUID(), display_name: "Sample Editor", role: "admin" },
 ];
 const now = new Date().toISOString();
+const ago = age => new Date(Date.parse(now) - age * 86400000).toISOString();
+const day = age => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila" }).format(new Date(ago(age)));
+const id = randomUUID();
+const media = id + "/" + randomUUID() + ".png";
+const src = "/api/research-media/" + media;
+const intro = "Volume picked up as the index returned to last week’s high. Most of the move came in the final hour.";
+const points = ["Compare the close with last week’s high.", "Check how many sectors joined the move."];
+const paragraph = text => ({ type: "paragraph", content: [{ type: "text", text }] });
+const heading = text => ({ ...paragraph(text), type: "heading", attrs: { level: 2 } });
 const post = {
-  id: randomUUID(), author_id: author, slug: "weekly-notes", title: "Weekly market notes",
-  access: "members", status: "published", published_at: now, updated_at: now,
-  excerpt: "Three charts to watch this week.", cover_image_url: null,
-  content_html: "<p>Full research commentary for readers.</p>",
-  content_json: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Full research commentary for readers." }] }] },
+  id, author_id: author, slug: "weekly-notes", title: "A closer look at the weekly breakout",
+  access: "members", status: "published", published_at: ago(6), updated_at: now,
+  excerpt: "The index broke out on Friday. Did the rest of the market follow?",
+  cover_image_url: "/sample-range.png",
+  content_html: '<h2>Inside the move</h2><p>' + intro + '</p><img src="' + src + '" alt="Hourly volume"><h2>What to watch</h2><ul>' +
+    points.map(p => "<li>" + p + "</li>").join("") + "</ul>",
+  content_json: { type: "doc", content: [heading("Inside the move"), paragraph(intro),
+    { type: "image", attrs: { src, alt: "Hourly volume" } }, heading("What to watch"),
+    { type: "bulletList", content: points.map(p => ({ type: "listItem", content: [paragraph(p)] })) }] },
 };
-const publicPost = {
-  ...post, id: randomUUID(), slug: "public-notes", access: "public",
-  content_html: '<p><img src="/tr-logo.png"></p>',
+const titles = ["How to read a gap at the open", "The case for keeping a trading journal",
+  "A quiet week for bank stocks", "What changed in the peso", "Three ways to track market breadth"];
+const ages = [6, 12, 19, 28, 42, 73];
+const catalog = [post, ...titles.map((title, i) => ({
+  ...post, id: randomUUID(), title, slug: title.toLowerCase().replaceAll(" ", "-"),
+  author_id: profiles[(i + 1) % 2].id, access: "public", published_at: ago(ages[i + 1]),
+  cover_image_url: null, excerpt: null, updated_at: ago(i + 1),
+  content_html: '<img src="/tr-logo.png">',
   content_json: { type: "doc", content: [{ type: "image", attrs: { src: "/tr-logo.png" } }] },
-};
+}))];
+const publicPost = catalog[2];
+const notes = [
+  (({ slug, title, excerpt, cover_image_url, published_at }) => ({ slug, title, excerpt, cover_image_url, published_at }))(post),
+  ...[
+    ["When a rally in the index masks a retreat in the rest of the market", "A check on breadth across six sectors."],
+    ["Volume at the close", "Where the last hour made the difference."],
+    ["The first pullback", "Two signs that buyers are still active."],
+  ].map(([title, excerpt], i) => ({ title, excerpt, slug: "note-" + i, published_at: ago(14 + i * 7),
+    cover_image_url: i === 0 ? "/sample-breadth.png" : null })),
+];
+const saves = [];
+const charts = new Map();
+async function prepareCharts() {
+  const sharp = require("sharp");
+  for (const [path, values] of [
+    [post.cover_image_url, [24, 35, 32, 38, 30, 43, 55, 51, 57, 46, 48, 39, 43, 52, 54, 62, 79, 76, 84]],
+    [notes[1].cover_image_url, [70, 68, 75, 59, 62, 65, 49, 56, 51, 47, 53, 43, 39, 37, 44, 28]],
+    [src, [49, 32, 28, 30, 44, 85]],
+  ]) {
+    const step = 1440 / values.length;
+    const bars = values.map((v, i) => `<rect x="${80 + i * step}" y="${720 - 7 * v}" width="${step * .8}" height="${7 * v}" fill="${i === values.length - 1 ? "#ffb400" : "#787f91"}"/>`).join("");
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="800"><rect width="100%" height="100%" fill="#171920"/>' + bars + '</svg>';
+    charts.set(path, await sharp(Buffer.from(svg)).png().toBuffer());
+  }
+}
 const key = randomUUID();
 const payload = randomBytes(32).toString("hex") + "." + (Date.now() + 3600000);
 const reader = payload + "." + createHmac("sha256", key).update("reader:" + payload).digest("hex");
 const hash = value => createHash("sha256").update(value).digest("hex");
 let prior = false;
 
-function report(args) {
-  const days = Array.from({ length: Number(args.p_range) }, (_, i) => ({
-    day: new Date(Date.now() - (args.p_range - i - 1) * 86400000).toISOString().slice(0, 10),
-    views: 1 + i % 7, imported: false,
-  }));
-  const views = days.reduce((n, d) => n + d.views, 0);
-  const row = {
-    id: post.id, title: post.title, slug: post.slug, status: post.status, access: post.access,
-    publishedAt: now, authorId: author, authorName: profiles[0].display_name,
-    views, viewsAll: 350, visitors: 85, readEnd: 30,
+export function report(args, history = prior) {
+  const range = Number(args.p_range);
+  const site = args.p_scope === "site";
+  const start = history ? 70 : 23;
+  const perDay = (i, age) => age > start || age > ages[i] ? 0 : age === ages[i] ? (i ? 65 : 382)
+    : 5 + (i * 13 + age * 7) % 15;
+  const sum = values => values.reduce((a, b) => a + b, 0);
+  const rows = catalog.map((p, i) => {
+    const total = n => sum(Array.from({ length: n }, (_, age) => perDay(i, age)));
+    const views = total(range);
+    return { id: p.id, title: p.title, slug: p.slug, status: p.status, access: p.access,
+      publishedAt: p.published_at, authorId: p.author_id,
+      authorName: profiles.find(a => a.id === p.author_id).display_name,
+      views, viewsAll: total(ages[i] + 1), visitors: Math.round(views * .68), readEnd: Math.floor(total(Math.min(range, start + 1)) * .39) };
+  }).filter(p => site || (args.p_scope === "post" ? p.id === args.p_post : p.authorId === args.p_caller));
+  const days = Array.from({ length: range }, (_, i) => {
+    const age = range - i - 1;
+    const views = sum(rows.map(p => perDay(catalog.findIndex(c => c.id === p.id), age))) + (site ? age > start ? 81 + (age * 17) % 41 : 16 + age % 7 : 0);
+    return { day: day(age), views, imported: age > start };
+  });
+  const views = sum(days.map(d => d.views));
+  const native = sum(days.filter(d => !d.imported).map(d => d.views));
+  const shares = entries => {
+    let left = native;
+    return entries.map(([key, pct], i) => {
+      const views = i === entries.length - 1 ? left : Math.floor(native * pct / 100);
+      left -= views;
+      return { key, views };
+    });
   };
   return {
-    nativePostViews: args.p_scope === "site" ? views : null,
-    days, countingSince: days[0].day, hasPostImports: false, postsComparable: true,
-    totals: { views, visitors: 85, readEnd: 30 }, newPosts: 1, previousNewPosts: 2,
-    previous: prior ? { views: 160, visitors: 100, readEnd: 40 } : null,
-    sources: [{ key: "discord", views }], devices: [{ key: "phone", views }],
-    countries: [{ key: "PH", views }],
-    ...(args.p_scope === "post" ? { post: row } : { posts: [row] }),
+    nativePostViews: site ? sum(rows.map(p => p.views)) : null,
+    days, countingSince: day(start), hasPostImports: false, postsComparable: true,
+    totals: { views, visitors: Math.round(native * .68), readEnd: sum(rows.map(p => p.readEnd)) },
+    newPosts: rows.filter(p => p.publishedAt >= ago(29)).length, previousNewPosts: 1,
+    previous: history ? { views: 1320, visitors: 840, readEnd: 316 } : null,
+    sources: shares([["discord", 37], ["facebook", 26], ["search", 18], ["x", 7], ["hidden", 12]]),
+    devices: shares([["computer", 41], ["phone", 59]]),
+    countries: shares([["PH", 58], ["US", 13], ["SG", 9], ["AE", 7], ["CA", 5], ["other", 8]]),
+    ...(args.p_scope === "post" ? { post: rows[0] } : { posts: rows }),
   };
 }
 
@@ -76,20 +140,28 @@ async function fixture(req, res) {
     return send(report(JSON.parse(body)));
   }
   if (pathname === "/rest/v1/rpc/stats_authors") {
-    return send(profiles.map(p => ({ ...p, name: p.display_name, published: 1, drafts: 0, views: 115 })));
+    return send(profiles.map(p => {
+      const { posts, totals } = report({ p_range: 30, p_scope: "mine", p_caller: p.id });
+      return { ...p, name: p.display_name, published: posts.length, drafts: 0, views: totals.views };
+    }));
   }
-  // The public editor may autosave when Tiptap normalizes its image node.
-  const publicEditor = pathname === "/rest/v1/posts" && searchParams.get("id") === "eq." + publicPost.id;
-  if (publicEditor && req.method === "PATCH") {
+  if (pathname === "/rest/v1/rpc/stats_write") return send(null);
+  if (pathname === "/storage/v1/object/research-media/" + media ||
+      pathname === "/storage/v1/object/authenticated/research-media/" + media) {
+    return res.writeHead(200, { "Content-Type": "image/png" }).end(charts.get(src));
+  }
+  if (pathname === "/rest/v1/posts" && req.method === "PATCH") {
     let body = "";
     for await (const chunk of req) body += chunk;
     const update = JSON.parse(body);
-    if ("access" in update || searchParams.get("access") !== "eq.public") return res.writeHead(409).end();
-    return send({ id: publicPost.id });
+    saves.push(update);
+    const row = catalog.find(p => "eq." + p.id === searchParams.get("id"));
+    if (!row || "access" in update || searchParams.get("access") !== "eq." + row.access) return res.writeHead(409).end();
+    return send({ id: row.id });
   }
   const tables = {
-    profiles, posts: [publicEditor ? publicPost : post], post_tags: [],
-    research_listing: [{ slug: post.slug, title: post.title, published_at: now, excerpt: post.excerpt }],
+    profiles, posts: catalog, post_tags: [],
+    research_listing: notes,
     discord_sessions: [
       ...profiles.map(p => ({ digest: hash(p.role), link_id: p.id })),
       { digest: hash(reader), link_id: null },
@@ -162,7 +234,11 @@ async function pictures(browser, origin, out) {
     await context.route("**/*", async route => {
       const request = route.request();
       const url = new URL(request.url());
-      if (url.origin === origin) return route.continue();
+      if (url.origin === origin) {
+        const path = url.pathname === "/_next/image" ? url.searchParams.get("url") : url.pathname;
+        if (path !== src && charts.has(path)) return route.fulfill({ contentType: "image/png", body: charts.get(path) });
+        return route.continue();
+      }
       if (allowPlans && request.isNavigationRequest() && url.href.split("#")[0] === membership.split("#")[0]) {
         allowPlans = false;
         const response = await route.fetch({ maxRedirects: 0 });
@@ -170,6 +246,7 @@ async function pictures(browser, origin, out) {
         assert.equal(landingStatus, 200, request.url());
         return route.fulfill({ response });
       }
+      console.error("Blocked host", url.host, request.url());
       errors.push([width, name, "Unexpected external request " + request.url()]);
       return route.abort();
     });
@@ -228,6 +305,12 @@ async function pictures(browser, origin, out) {
       await writeFile(join(out, "checks.json"), JSON.stringify({ measurements, errors, landings }, null, 2));
     }
 
+    if (width === 360) {
+      await visit("home-menu", "/", "Announcements");
+      await page.getByRole("button", { name: "Menu" }).click();
+      await page.getByRole("link", { name: "ZFT Research" }).waitFor();
+      await shot();
+    }
     await visit("login", "/login", "Sign in to Labs");
     assert.equal(await page.locator("#email").isVisible(), false);
     await shot();
@@ -261,23 +344,43 @@ async function pictures(browser, origin, out) {
       await visit(member ? "research-member" : "research-visitor", "/research", post.title);
       await page.getByText(member ? "Sign out" : "Log in with Discord").first().waitFor();
       await shot();
-      await visit(member ? "open" : "locked", "/research/" + post.slug, member ? "Full research commentary" : "Members only");
+      await visit(member ? "open" : "locked", "/research/" + post.slug, member ? "Inside the move" : "Members only");
+      await page.getByRole("link", { name: "ZFT Research", exact: true }).waitFor();
+      assert.equal(await page.locator('article img[src^="/api/research-media/"]').count(), Number(member));
       assert.equal(await page.locator("[data-article-end]").count(), Number(member));
       await shot();
     }
     await session({ "labs-session": "admin" });
     for (prior of [false, true]) {
       await visit(prior ? "overview-prior" : "overview", "/admin", "Views per day");
-      await page.getByText(/30 of \d+ post views/).waitFor();
+      await page.getByText(/[\d,]+ of [\d,]+ post views/).waitFor();
       assert.equal((await page.locator("main").innerText()).includes("30 days before"), prior);
       await shot();
     }
+    await page.locator('[aria-label="Daily views"] > button').nth(23).click();
+    await page.getByRole("status").filter({ hasText: /views/ }).first().waitFor();
+    await shot("chart-tapped");
+    await page.getByText("Show as a table", { exact: true }).first().click();
+    await page.getByRole("table", { name: "Views per day" }).waitFor();
+    await shot("chart-table");
+    await visit("all-time", "/admin?rank=all", "Views per day");
+    assert.equal(await page.getByRole("link", { name: "All time", exact: true }).getAttribute("aria-current"), "page");
+    await shot();
     await visit("overview-60", "/admin?days=60", "Views per day");
     await shot();
     await visit("all-posts", "/admin/posts", post.title);
     await shot();
+    await page.getByRole("button", { name: "Unpublish " + post.title }).click();
+    await page.getByRole("dialog", { name: "Confirm moderation" }).waitFor();
+    await shot("admin-confirm-unpublish");
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await visit("authors", "/admin/authors", "Sample Writer");
     await shot();
+    const change = page.getByLabel("Change access for Sample Writer");
+    await change.click();
+    await page.getByTitle("Delete account").waitFor();
+    await shot("author-actions");
+    await change.click();
     await page.getByText("Add an author").click();
     await shot("invite-author");
     for (const [role, base] of [["admin", "/admin"], ["author", "/dashboard"]]) {
@@ -294,14 +397,53 @@ async function pictures(browser, origin, out) {
       await visit(role + "-post", detail, "Copy link for Discord");
       assert.equal(await page.getByRole("link", { name: "View", exact: true }).getAttribute("href"), "/research/" + post.slug);
       await shot();
+      saves.length = 0;
       await visit(role + "-editor", detail + "/edit", "Who can read this post?");
       const choice = page.locator("#access");
       assert.equal(await choice.inputValue(), "members");
       await page.locator(".ProseMirror").waitFor();
       assert.equal(await page.getByRole("link", { name: "View", exact: true }).getAttribute("href"), "/research/" + post.slug);
       await shot();
-      await visit(role + "-refusal", base + "/posts/" + publicPost.id + "/edit", "Who can read this post?");
+      await page.waitForTimeout(3000);
+      assert.equal(saves.length, 0, "Opening must not autosave");
+      if (role === "admin") {
+        await page.getByRole("button", { name: "Unpublish", exact: true }).click();
+        await page.getByRole("dialog", { name: "Confirm moderation" }).waitFor();
+        await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      }
+      await choice.selectOption("public");
+      const privateRefusal = "Remove members pictures before making this post public.";
+      await page.getByText(privateRefusal, { exact: true }).waitFor();
+      assert.equal(await choice.inputValue(), "members");
+      assert.deepEqual(await page.locator('#access ~ [role="alert"]:visible').allTextContents(), [privateRefusal]);
+      assert.equal(await page.locator("[data-sonner-toast]").count(), 0);
+      await shot(role + "-refusal");
+      await page.locator(".ProseMirror p").first().click();
+      await page.keyboard.type("x");
+      await page.getByText("Saved", { exact: true }).waitFor();
+      await page.waitForTimeout(1500);
+      assert.equal(saves.length, 1, "One typed letter should save once");
+      const typed = saves[0].content_json.content[1].content[0].text;
+      assert.equal(typed.length, intro.length + 1);
+      assert.ok([...typed].some((letter, i) => letter === "x" && typed.slice(0, i) + typed.slice(i + 1) === intro));
+      if (width === 360 && role === "admin") {
+        await page.locator(".ProseMirror").evaluate(el => {
+          const clipboardData = new DataTransfer();
+          clipboardData.setData("text/html", '<img src="/tr-logo.png">');
+          el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+        });
+        const toast = page.locator("[data-sonner-toast]").filter({ hasText: "Upload body pictures privately" });
+        await toast.waitFor();
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await shot("pasted-picture");
+        const header = await page.locator("header").first().boundingBox();
+        assert.ok((await toast.boundingBox()).y >= header.y + header.height);
+      }
+      saves.length = 0;
+      await visit(role + "-public-refusal", base + "/posts/" + publicPost.id + "/edit", "Who can read this post?");
       await page.locator(".ProseMirror img").first().waitFor();
+      await page.waitForTimeout(3000);
+      assert.equal(saves.length, 0, "Public picture opened without a save");
       assert.equal(await choice.inputValue(), "public");
       await choice.selectOption("members");
       const refusal = "This post has public pictures. Create a members draft and upload the pictures privately.";
@@ -324,6 +466,7 @@ async function run() {
   const out = resolve(process.argv[2]);
   await mkdir(out, { recursive: true });
   const fonts = await offlineFonts(out);
+  await prepareCharts();
   const { chromium } = require(process.env.TR_LABS_TEST_PLAYWRIGHT || "playwright");
   let browser;
   const db = createServer(fixture);
@@ -351,8 +494,8 @@ async function run() {
     }
     // Confirm the real server sees the fixture identities before taking pictures.
     for (const [cookie, expected] of [
-      ["", "Members only"], ["labs-reader=" + reader, "Full research commentary"],
-      ["labs-session=author", "Full research commentary"], ["labs-session=admin", "Full research commentary"],
+      ["", "Members only"], ["labs-reader=" + reader, "Inside the move"],
+      ["labs-session=author", "Inside the move"], ["labs-session=admin", "Inside the move"],
     ]) {
       const response = await fetch(origin + "/research/" + post.slug, {
         headers: { cookie }, redirect: "error",

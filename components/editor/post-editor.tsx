@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useEditor, EditorContent, type Editor } from "@tiptap/react";
+import { useModerationPassword } from "@/components/moderation";
 import { toast } from "sonner";
 import { ExternalLink, Loader2, Trash2 } from "lucide-react";
 import { uploadImage } from "@/lib/upload-image";
@@ -31,12 +32,15 @@ type SaveState = "idle" | "saving" | "saved";
 export function PostEditor({
   post,
   initialTags,
+  confirmPassword = false,
   preview = false,
 }: {
   post: ResearchPost;
   initialTags: string[];
+  confirmPassword?: boolean;
   preview?: boolean;
 }) {
+  const { ask, prompt } = useModerationPassword(confirmPassword);
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
@@ -70,6 +74,7 @@ export function PostEditor({
   // always reach the current editor instance.
   const editorRef = useRef<Editor | null>(null);
 
+  const loaded = useRef<string | null>(null);
   const editor = useEditor({
     extensions: getExtensions(),
     content: cleanTiptapDoc(post.content_json) as object,
@@ -105,7 +110,16 @@ export function PostEditor({
         return true;
       },
     },
-    onUpdate: () => scheduleSave(),
+    // Tiptap can normalize nodes on mount. Start from its loaded document.
+    onCreate: ({ editor }) => { loaded.current = JSON.stringify(editor.getJSON()); },
+    onUpdate: ({ editor, transaction }) => {
+      // A focus transaction can append a trailing paragraph without a user edit.
+      if (!transaction.docChanged) return;
+      const doc = JSON.stringify(editor.getJSON());
+      if (loaded.current === null || loaded.current === doc) return;
+      loaded.current = doc;
+      scheduleSave();
+    },
   });
 
   useEffect(() => {
@@ -132,8 +146,7 @@ export function PostEditor({
       });
       if (result.error) {
         setSaveState("idle");
-        if (result.error === imageWarning.pasted) setAccessError(result.error);
-        else toast.error(result.error);
+        toast.error(result.error, { id: "post-save-error" });
         return false;
       }
       setAccessError(current => current === imageWarning.pasted ? "" : current);
@@ -164,9 +177,11 @@ export function PostEditor({
     if ((status === "published" || next === "public") && !window.confirm(next === "public"
       ? "Allow anyone to read this post? Published posts become public immediately."
       : "Limit this post to Citizen and Eternals members immediately? The title, cover, excerpt and date stay public.")) return;
+    const password = next === "public" ? await ask() : undefined;
+    if (password === null) return;
     setChangingAccess(true);
     try {
-      const error = preview ? null : await changePostAccess(post.id, access, next);
+      const error = preview ? null : await changePostAccess(post.id, access, next, password);
       if (error) {
         setAccessError(error);
         return;
@@ -315,7 +330,10 @@ export function PostEditor({
     }
     setPublishing(true);
     try {
-      await unpublishPost(post.id);
+      const password = await ask();
+      if (password === null) return;
+      const error = await unpublishPost(post.id, password);
+      if (error) { toast.error(error); return; }
       setStatus("draft");
       toast.success("Moved back to draft");
       router.refresh();
@@ -333,7 +351,10 @@ export function PostEditor({
     }
     if (!window.confirm("Delete this post? This cannot be undone.")) return;
     try {
-      await deletePost(post.id);
+      const password = await ask();
+      if (password === null) return;
+      const error = await deletePost(post.id, password);
+      if (error) { toast.error(error); return; }
     } catch {
       toast.error("Couldn't delete");
     }
@@ -341,6 +362,7 @@ export function PostEditor({
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-8 [&_button]:min-h-11 [&_button]:min-w-11" inert={changingAccess}>
+      {prompt}
       {/* Top bar */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -475,7 +497,7 @@ export function PostEditor({
         }}
         placeholder="Post title"
         rows={1}
-        className="mb-3 min-h-12 w-full resize-none bg-transparent font-display text-3xl font-extrabold tracking-tight outline-none placeholder:text-muted-foreground/50"
+        className="mb-3 min-h-12 field-sizing-content w-full resize-none bg-transparent font-display text-3xl font-extrabold tracking-tight outline-none placeholder:text-muted-foreground/50"
       />
 
       {/* Editor */}

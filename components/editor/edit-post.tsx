@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { requireAdmin, requireUser, teamClient } from "@/lib/auth";
+import { requireAdmin, requireUser, teamIdentity, teamClient } from "@/lib/auth";
 import { PostEditor } from "@/components/editor/post-editor";
 import { PREVIEW, previewPostById } from "@/lib/preview";
 import { researchClient } from "@/lib/research/types";
@@ -39,5 +39,6 @@ export async function EditPost({ id, admin = false }: { id: string; admin?: bool
     tags = (t ?? []).map((r) => r.name);
   }
 
-  return <PostEditor post={post} initialTags={tags} />;
+  const confirmPassword = post.author_id !== profile.id && Boolean((await teamIdentity())?.discord);
+  return <PostEditor confirmPassword={confirmPassword} post={post} initialTags={tags} />;
 }

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Suspense } from "react";
 import { ViewCounter } from "@/components/view-counter";
 import { getSessionProfile } from "@/lib/auth";
@@ -76,6 +77,7 @@ export default async function ResearchPost({ params, searchParams }: Props) {
       <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-12 [overflow-wrap:anywhere]">
         <article>
           <header className="mb-8">
+            <Link href="/research" className="mb-3 inline-flex min-h-11 items-center text-sm font-medium text-primary">ZFT Research</Link>
             <h1 className="font-display text-4xl font-extrabold leading-tight tracking-tight">{post.title}</h1>
             <div className="mt-4 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
               <span className="font-medium text-foreground">Research Desk</span>

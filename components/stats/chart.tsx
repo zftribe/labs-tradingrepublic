@@ -41,10 +41,11 @@ export function DailyChart({ days, releases = [], countingSince }: {
         const annotate = peak && i === peaks[0].i && published > 0;
         const inset = annotate ? "4.5rem" : "2.5rem";
         const close = peak && i !== peaks[0].i && Math.abs(peaks[0].i - i) / days.length < 0.24;
+        const numbered = peak && (!close || height < 78);
         return <button type="button" disabled={!ready} key={d.day} aria-label={description(d)}
           ref={node => { bars.current[i] = node; }}
           tabIndex={i === (selected ?? 0) ? 0 : -1}
-          className={peak ? s.peak : undefined}
+          className={numbered ? s.peak : undefined}
           onMouseEnter={() => setHover(i)} onFocus={() => { setHover(null); select(i); }} onClick={() => select(i)}
           onKeyDownCapture={e => {
             const target = { ArrowLeft: i - 1, ArrowRight: i + 1, ArrowUp: i - 1, ArrowDown: i + 1,
@@ -55,7 +56,7 @@ export function DailyChart({ days, releases = [], countingSince }: {
             bars.current[index]?.focus({ preventScroll: true });
           }}>
           <b style={{ height: height + "%" }} />
-          {peak && (!close || height < 78) && <span aria-hidden="true"
+          {numbered && <span aria-hidden="true"
             style={{ left: `clamp(${inset}, ${position}%, 100% - ${inset})`, bottom: height + "%" }}>
             {annotate && <>{published === 1 ? "One post goes live" : `${published} posts go live`}<br /></>}
             {d.views.toLocaleString("en-US")}

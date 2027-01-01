@@ -2,9 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/utils/supabase/admin";
-import { createClient as createAuthClient } from "@supabase/supabase-js";
-import { take } from "@/lib/discord";
-import { requireAdmin, teamIdentity } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
+import { confirmedAdmin } from "@/lib/confirm-admin";
+import { unpublishPost } from "@/app/dashboard/actions";
 
 const siteUrl =
   process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
@@ -12,25 +12,6 @@ const siteUrl =
 export type ActionResult = { ok: boolean; message: string };
 
 const denied = { ok: false, message: "Confirm your current Labs password and try again." };
-
-async function confirmedAdmin(password?: string) {
-  const me = await requireAdmin();
-  const identity = await teamIdentity();
-  if (!identity || identity.id !== me.id) return null;
-  if (!identity.discord) return me;
-  if (typeof password !== "string" || !password || !await take("confirm:" + me.id, 10)) return null;
-
-  const { data: { user } } = await createAdminClient().auth.admin.getUserById(me.id);
-  if (!user?.email) return null;
-  // Isolated client. Never replace the browser session or the service client's JWT.
-  const auth = createAuthClient(process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { auth: { persistSession: false, autoRefreshToken: false } }).auth;
-  const { data, error } = await auth.signInWithPassword({ email: user.email, password });
-  if (error || !data.session) return null;
-  await auth.signOut({ scope: "local" });
-  return data.user?.id === me.id ? me : null;
-}
 
 // Invites are issued as a copy-able link built on Supabase's server-verified
 // token_hash flow (/auth/confirm). We don't send the invite via Supabase's
@@ -137,12 +118,5 @@ export async function adminUnpublishPost(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   if (!id) return;
 
-  const admin = createAdminClient();
-  const { error } = await admin
-    .from("posts")
-    .update({ status: "draft" })
-    .eq("id", id);
-  if (error) throw new Error(error.message);
-
-  revalidatePath("/", "layout");
+  return unpublishPost(id, String(formData.get("password") ?? ""));
 }

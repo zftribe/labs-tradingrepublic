@@ -1,31 +1,27 @@
 import { researchClient } from "@/lib/research/types";
 import Link from "next/link";
-import { requireAdmin } from "@/lib/auth";
+import { requireAdmin, teamIdentity } from "@/lib/auth";
 import { PREVIEW, previewPosts, previewProfile } from "@/lib/preview";
 import type { PostRow } from "@/lib/stats/types";
 import { createAdminClient } from "@/utils/supabase/admin";
-import { getReport, PostList, RankingRange, shortDate } from "@/components/stats/parts";
+import { getReport, PostList, RankingRange, postDate } from "@/components/stats/parts";
 import { Empty, Failed } from "@/components/stats/states";
 import s from "@/components/stats/stats.module.css";
-import { adminUnpublishPost } from "../actions";
+import { Unpublish } from "@/components/moderation";
 
 export const metadata = { title: "All posts" };
 
-function Actions({ post, updated }: {
+function Actions({ post, updated, required }: {
+  required: boolean;
   post: Pick<PostRow, "id" | "status" | "title">;
   updated?: string;
 }) {
   const title = post.title || "Untitled";
   return (
     <>
-      {updated && <small>Updated {shortDate(updated)}</small>}
+      {updated && <small>Updated {postDate(updated)}</small>}
       {post.status === "published" && (
-        <form action={adminUnpublishPost}>
-          <input type="hidden" name="id" value={post.id} />
-          <button type="submit" className={s.btn} disabled={PREVIEW} aria-label={`Unpublish ${title}`}>
-            Unpublish
-          </button>
-        </form>
+        <Unpublish id={post.id} title={title} className={s.btn} disabled={PREVIEW} required={required} />
       )}
       {(!PREVIEW || updated) && (
         <Link className={s.btn} href={`/admin/posts/${post.id}/edit`} aria-label={`Edit ${title}`}>Edit</Link>
@@ -58,6 +54,7 @@ export default async function AdminPostsPage({
   searchParams: Promise<{ rank?: string | string[] }>;
 }) {
   const profile = await requireAdmin();
+  const discord = !PREVIEW && Boolean((await teamIdentity())?.discord);
   const all = (await searchParams).rank === "all";
   const [report, posts] = await Promise.all([
     getReport(profile.id, 30, "site").catch(() => null),
@@ -82,7 +79,7 @@ export default async function AdminPostsPage({
         <section className={s.card}>
           {report.posts.length ? (
             <PostList posts={report.posts} base="/admin" all={all}
-              actions={post => <Actions post={post} updated={updated.get(post.id)} />} />
+              actions={post => <Actions required={discord && post.authorId !== profile.id} post={post} updated={updated.get(post.id)} />} />
           ) : <Empty>No posts yet.</Empty>}
         </section>
       ) : posts && (
@@ -97,7 +94,7 @@ export default async function AdminPostsPage({
                     {names?.get(post.author_id) ?? "Unknown"} · {post.status === "published" ? "Published" : "Draft"}
                   </small>
                 </div>
-                <div className={s.acts}><Actions post={post} updated={post.updated_at} /></div>
+                <div className={s.acts}><Actions required={discord && post.author_id !== profile.id} post={post} updated={post.updated_at} /></div>
               </li>
             ))}
           </ul>

@@ -1,6 +1,6 @@
 # TR Labs handoff
 
-2027-01-01 | Codex | codex/labs-release-join | HQ #286 | PREPARED locally. Research counting, scoped staff reads and site post-view divisor joined. Fixed capture hydration, dev analytics, touch targets and image refusals. Ops to run scripts/capture-release.mjs (spawn EPERM), Node 20 and Vercel Preview checks.
+2027-01-01 | Codex | codex/labs-release-join | HQ #286 | PREPARED locally. Joined research and stats I1-I4, capture and editor fixes F1-F8, Discord moderation re-check and 0004 session revocation D1. Node 24 passed 133 tests, types and lint. Ops to run pictures and membership landings (spawn EPERM), Node 20 and Vercel Preview checks.
 2027-01-01 | Codex | codex/labs-stats-join | HQ #286 | PREPARED locally. Joined stats store, counter, imports, charts and sign-in fixes 1-12 and 14-15. Citizen unchanged from fa1bffac. Node 24 passed 71 tests including PGlite undo/reapply, types and lint passed. Ops to verify browser captures, timings, production sample exclusion and Node 20.
 2027-01-01 | Codex | codex/labs-discord-signin | HQ #286 | PREPARED, local commit only
 

@@ -45,7 +45,7 @@ export async function PostView({ base, profile, id, all = false }: {
             {post.access === "members" && <small>Members &middot; </small>}
             {published ? "Published" : "Draft"}
             {published && post.publishedAt && ` ${postDate(post.publishedAt)}`} by {post.authorName || "Deleted author"}.
-            {days.length > 0 && ` Numbers for ${period(days)}.`}
+            {days.length > 0 && <span className="block">Numbers for {period(days)}.</span>}
           </p>
         </div>
         {available && (
@@ -58,7 +58,7 @@ export async function PostView({ base, profile, id, all = false }: {
       <div className={s.tiles}>
         <Tile label="Views" value={format(totals.views)} note={share} />
         <Tile label="Visitors" value={format(totals.visitors)} note="Counted once per day" />
-        <Tile label={report.hasPostImports ? "Views since June" : "All time"} value={format(post.viewsAll)} />
+        <Tile label={report.hasPostImports ? "Views since June" : "All-time views"} value={format(post.viewsAll)} />
         <ReadEnd {...report} />
       </div>
       {totals.views > 0 ? <Audience report={report} post /> : <Empty>No views yet.</Empty>}

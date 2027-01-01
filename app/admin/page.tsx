@@ -45,10 +45,10 @@ export default async function AdminHome({ searchParams }: {
   </div>;
   const manage = <div className={s.acts}>
     <Link className={s.btn} href="/admin/authors">
-      {authors && `${format(authors.length)} · `}Authors &amp; admins
+      Authors and admins{authors && ` (${format(authors.length)})`}
     </Link>
     <Link className={s.btn} href="/admin/posts">
-      {report && `${format(report.posts.length)} · `}Posts across all authors
+      All posts{report && ` (${format(report.posts.length)})`}
     </Link>
   </div>;
   if (!report) return <main className={s.page}>{heading}<Failed href={retry} />{manage}</main>;
@@ -97,7 +97,7 @@ export default async function AdminHome({ searchParams }: {
         </div>
         <PostList posts={top} base="/admin" all={all} />
         <Link className={`${s.btn} mt-3`} href={all ? "/admin/posts?rank=all" : "/admin/posts"}>
-          See all {format(report.posts.length)} posts
+          See all posts
         </Link>
       </section>
       <Audience report={report} />

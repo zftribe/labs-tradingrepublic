@@ -265,7 +265,7 @@ test("ranking and post tile only promise June with per-post history", async () =
       ...await sample().getPostReport(...args), hasPostImports,
     }) });
     const html = renderToStaticMarkup(await page({ base:"/dashboard", profile:preview.previewProfile, id:"p1" }));
-    assert.match(html, expected);
+    assert.match(html, hasPostImports ? expected : /All-time views/);
     assert.doesNotMatch(html, /Since counting began/);
   }
 });
@@ -331,7 +331,7 @@ test("My posts includes the Manila publication year and update year", async () =
     "@/components/stats/states": states, "./actions": { createDraft: "/example" },
   });
   const html = renderToStaticMarkup(await page.default());
-  assert.match(html, /Published · Jun 20, 2026/);
+  assert.match(html, /Published\u00a0· Jun 20, 2026\u00a0·/);
   assert.match(html, /Updated Jun 20, 2026/);
   assert.doesNotMatch(html, /[\u2013\u2014]/);
 });
