@@ -161,7 +161,7 @@ export function report(args, history = prior) {
 }
 
 // Serve only synthetic data. No production session, provider or database.
-async function fixture(req, res) {
+export async function fixture(req, res) {
   const { pathname, searchParams } = new URL(req.url, "http://localhost");
   function send(data) {
     res.writeHead(200, { "Content-Type": "application/json" });
@@ -211,13 +211,19 @@ async function fixture(req, res) {
     if (!row || "access" in update || searchParams.get("access") !== "eq." + row.access) return res.writeHead(409).end();
     return send({ id: row.id });
   }
+  if (pathname === "/rest/v1/rpc/discord_verified_at" && req.method === "POST") {
+    return send(new Date(Date.now()).toISOString());
+  }
   if (pathname === "/rest/v1/rpc/discord_post_confirmed" && req.method === "POST") {
     let body = "";
     for await (const chunk of req) body += chunk;
     const grant = JSON.parse(body);
     assert.equal(grant.p_digest, hash("admin"));
-    if (grant.p_confirm) confirmations.set(grant.p_post, Date.now() + 900000);
-    return send(Date.now() < confirmations.get(grant.p_post));
+    const now = Date.now();
+    if (grant.p_verified_at != null && now >= (confirmations.get(grant.p_post) ?? 0)) {
+      confirmations.set(grant.p_post, Math.min(now, Date.parse(grant.p_verified_at)) + 900000);
+    }
+    return send(now < confirmations.get(grant.p_post));
   }
   const tables = {
     profiles, posts: catalog, post_tags: [],

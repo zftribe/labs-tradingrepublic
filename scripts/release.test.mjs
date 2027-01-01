@@ -1,11 +1,36 @@
 import test from "node:test";
-import { checkFixtureImages, isLocalHotUpdateAbort, report, smallTargets, verifyLandings } from "./capture-release.mjs";
+import { checkFixtureImages, fixture, isLocalHotUpdateAbort, report, smallTargets, verifyLandings } from "./capture-release.mjs";
+import { createServer } from "node:http";
+import { createHash, randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const read = file => readFileSync(file, "utf8");
 const capture = read("scripts/capture-release.mjs");
 test("F8 fixture images match the current Next image patterns", checkFixtureImages);
+test("capture fixture confirms an admin with p_verified_at for exactly 15 minutes", async t => {
+  const server = createServer(fixture);
+  await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const rpc = async (name, body) => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/rest/v1/rpc/${name}`, {
+      method: "POST", body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 200, name);
+    return response.json();
+  };
+  const grant = { p_digest: createHash("sha256").update("admin").digest("hex"), p_post: randomUUID() };
+  const confirm = p_verified_at => rpc("discord_post_confirmed", { ...grant, p_verified_at });
+  const verified = await rpc("discord_verified_at", {});
+  let now = Date.parse(verified) + 5000;
+  t.mock.method(Date, "now", () => now);
+  assert.equal(await confirm(null), false);
+  assert.equal(await confirm(verified), true);
+  now = Date.parse(verified) + 899999;
+  assert.equal(await confirm(new Date(now).toISOString()), true);
+  now++;
+  assert.equal(await confirm(null), false);
+});
 const layout = read("app/layout.tsx");
 
 test("F1 capture never changes image loading before hydration", () => {

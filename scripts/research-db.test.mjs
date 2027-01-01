@@ -74,9 +74,9 @@ test("Research migration, teaser access, media and undo", async t => {
   });
   const change = set => db.exec("update posts set " + set + " where slug='legacy'");
   const mention = "/research-media/";
-  await scenario("legacy mention can be unpublished", async () => {
+  await scenario("legacy mention and private link can be unpublished", async () => {
     await change("status='draft'");
-    assert.deepEqual(await rows("select status from posts where slug='legacy'"), [{ status: "draft" }]);
+    assert.deepEqual(await rows("select status,content_html from posts where slug='legacy'"), [{ status: "draft", content_html: link }]);
   });
   await scenario("unchanged private link cannot trap an already public post", async () => {
     await db.exec("update posts set status='draft' where slug='trapped'");
@@ -108,6 +108,20 @@ test("Research migration, teaser access, media and undo", async t => {
   });
   const html = url => "content_html='<img src=\"" + url + "\">'";
   const json = url => "content_json='" + JSON.stringify({ content: [{ marks: [{ attrs: { href: url } }] }] }) + "'";
+  await scenario("M1 normal public picture saves", () => change(html("https://example.test/public.png")));
+  for (const key of ["alt", "title", "aria-label"]) {
+    await scenario("M1 sentence in " + key + " saves", () =>
+      change(`content_html='<img src="/public.png" ${key}="See /research-media/ and ${src} for context">'`));
+  }
+  for (const [label, markup] of [
+    ["cite", `<blockquote cite="${src}">Note</blockquote>`],
+    ["data-x", `<p data-x="  ${src}  ">Note</p>`],
+    ["quote-adjacent href", `<a title="x"href="${src}">Note</a>`],
+    ["quote-adjacent style", `<p class="x"style="background:url(${src})">Note</p>`],
+  ]) await scenario("M1 refuses " + label, () =>
+    assert.rejects(change(`content_html='${markup}'`), /Remove members pictures/));
+  await scenario("M1 refuses Tiptap citation", () =>
+    assert.rejects(change("content_json='" + JSON.stringify({ type: "blockquote", attrs: { citation: src } }) + "'"), /Remove members pictures/));
   for (const [label, attr, url] of [
     ["data", "data", src], ["action", "action", src], ["formaction", "formaction", src],
     ["object/upload/sign", "href", "/storage/v1/object/upload/sign/research-media/" + name],

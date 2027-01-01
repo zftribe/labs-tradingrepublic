@@ -124,13 +124,17 @@ begin
     with attrs(key, val) as (
       select lower(a[1]), coalesce(a[2], a[3], a[4])
       from regexp_matches(new.content_html, $tag$<[a-z](?:[^>"']|"[^"]*"|'[^']*')*>$tag$, 'gi') tag,
-        lateral regexp_matches(tag[1], $re$[[:space:]/]([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))$re$, 'gi') a
+        -- Leave the closing quote for the next match when attributes touch.
+        lateral regexp_matches(tag[1], $re$(?:[[:space:]/]|["'])([\w:-]+)\s*=\s*(?:"([^"]*)(?=")|'([^']*)(?=')|([^\s>"']+))$re$, 'gi') a
       union all
       select lower(attr.key), attr.value
       from jsonb_path_query(new.content_json, '$.**.attrs.** ? (@.type() == "object")') obj,
         lateral jsonb_each_text(obj) attr
     )
-    select val from attrs where key in ('src','href','poster','data-src','xlink:href','data','action','formaction')
+    -- A whole address can use any key. Do not search prose for URL fragments.
+    select address from attrs,
+      lateral (select btrim(translate(val, E'\t\n\r', ''), E' \f') as address) trimmed
+      where address !~ '[[:space:]]'
     union all
     select candidate[1] from attrs, lateral regexp_matches(val, '([^,[:space:]]+)', 'g') candidate
       where key = 'srcset'

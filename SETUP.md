@@ -89,6 +89,7 @@ cover and publication date of published research appear in the listing.
 Keep the cover and excerpt suitable for visitors. Choose members access before
 uploading body pictures. The editor refuses to move posts with body pictures
 between audiences. Previously public files and copies cannot be recalled.
+You can't switch an illustrated public post to members because its pictures already have public addresses. Create a new members post and upload the pictures there.
 
 Research uses the existing Discord start, callback, rate limits and session
 table. A signed reader cookie is checked against the private session digest.
