@@ -5,7 +5,7 @@ export type DayCount = { day: string; views: number; imported: boolean };
 export type Share = { key: string; views: number };
 export type Totals = { views: number; visitors: number; readEnd: number | null };
 export type PostRow = {
-  id: string; title: string; slug: string; status: "draft" | "published";
+  id: string; title: string; slug: string; access: "members" | "public"; status: "draft" | "published";
   publishedAt: string | null; authorId: string; authorName: string | null;
   views: number; visitors: number; viewsAll: number; readEnd: number | null;
 };

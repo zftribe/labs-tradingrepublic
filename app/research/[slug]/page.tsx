@@ -1,3 +1,7 @@
+import { Suspense } from "react";
+import { ViewCounter } from "@/components/view-counter";
+import { getSessionProfile } from "@/lib/auth";
+import { PREVIEW } from "@/lib/preview";
 import { redirect, notFound } from "next/navigation";
 import Image from "next/image";
 import { LockKeyhole } from "lucide-react";
@@ -38,19 +42,31 @@ export async function generateMetadata({ params }: Props) {
 export default async function ResearchPost({ params, searchParams }: Props) {
   const { slug } = await params;
   const next = `/research/${slug}`;
-  const access = await researchAccess();
+  const profile = PREVIEW ? null : await getSessionProfile();
+  // Scope the body query itself, so a concurrent ownership change cannot
+  // turn an earlier permission check into a read of another author's work.
+  function publishedBody() {
+    return researchClient(createAdminClient()).from("posts")
+      .select("content_html").eq("slug", slug)
+      .eq("status", "published").eq("access", "members");
+  }
+  let body: string | null = null;
+  if (profile) {
+    const query = publishedBody();
+    if (profile.role !== "admin") query.eq("author_id", profile.id);
+    const { data } = await query.maybeSingle();
+    if (data) body = data.content_html ?? "";
+  }
+  // Stale reader hints must not redirect editors away from their work.
+  const access = body !== null ? "editor" : await researchAccess();
   if (access === "role" || access === "server") redirect("/citizen");
   const checked = (await searchParams)?.checked === "1";
   if (access === "renew" && !checked) return <RenewResearch next={next} />;
   if (access === "member" && checked) redirect(next);
 
   const post = await teaser(slug);
-  // Never load the body for the locked response, including the RSC payload.
-  let body: string | null = null;
   if (access === "member") {
-    const { data } = await researchClient(createAdminClient()).from("posts")
-      .select("content_html").eq("slug", slug)
-      .eq("status", "published").eq("access", "members").maybeSingle();
+    const { data } = await publishedBody().maybeSingle();
     if (!data) notFound();
     body = data.content_html ?? "";
   }
@@ -74,8 +90,12 @@ export default async function ResearchPost({ params, searchParams }: Props) {
             </div>
           )}
           {body !== null ? <>
-            <RenewResearch next={next} remainingMs={await readerTimeLeft()} />
+            {access === "member" && <RenewResearch next={next} remainingMs={await readerTimeLeft()} />}
             <div className="prose-tr" dangerouslySetInnerHTML={{ __html: body }} />
+            {!profile && <>
+              <span aria-hidden="true" className="block" data-article-end={slug} />
+              <Suspense fallback={null}><ViewCounter /></Suspense>
+            </>}
           </> : <>
             {post.excerpt && <p className="text-muted-foreground">{post.excerpt}</p>}
             <section className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border bg-card p-4 sm:p-6">

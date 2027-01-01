@@ -19,15 +19,17 @@ function compile(path) {
 const rules = compile("lib/stats/rules.ts");
 const route = compile("app/api/view/route.ts");
 
-function fixture(team = null, errors = null, failEndOnly = false) {
+function fixture(team = null, errors = null, failEndOnly = false, access = "visitor") {
   const writes = [];
   let lookups = 0;
   let time = Date.UTC(2025, 0, 1);
   const imports = {
     "node:crypto": crypto, "server-only": {},
+    "@/lib/discord": { researchAccess: () => access },
     "@/lib/auth": { teamIdentity: async () => { lookups++; return team; } },
     "@/lib/stats/store": { recordEvent: async event => {
       if (errors && (!failEndOnly || event.kind === "end")) throw Error("private failure");
+      if (event.slug === "missing") return null;
       writes.push(structuredClone(event));
       return event.kind === "end" ? "counted" : id;
     } },
@@ -57,9 +59,50 @@ function fixture(team = null, errors = null, failEndOnly = false) {
       },
     }));
   }
-  return { send, writes, advance: ms => { time += ms; },
+  return { send, writes, expire: () => { access = "renew"; }, advance: ms => { time += ms; },
     lookups: () => lookups, signOut: () => { team = null; } };
 }
+
+const research = { path: "/research/story" };
+test("research requires a reader even with a forged members flag", async () => {
+  for (const access of ["visitor", "role", "server", "renew"]) {
+    const { send, writes } = fixture(null, null, false, access);
+    await send({ ...research, members: true });
+    assert.deepEqual(writes, []);
+    await send({ ...post, members: true });
+    assert.equal(writes[0].members, undefined);
+  }
+});
+
+test("missing, locked and skipped replies are indistinguishable", async () => {
+  const reader = fixture(null, null, false, "member");
+  for (const response of [await reader.send({ path: "/research/missing" }),
+    await reader.send({ path: "/posts/missing" }), await fixture().send(research),
+    await reader.send(research, { "user-agent": "Googlebot" })]) {
+    assert.deepEqual([response.status, await response.text()], [204, ""]);
+  }
+});
+
+test("research completion rechecks the session and signed audience", async () => {
+  const { send, writes, advance, expire } = fixture(null, null, false, "member");
+  const { code } = await (await send(research)).json();
+  assert.equal(writes[0].members, true);
+  advance(6000);
+  await send({ code: code.slice(2) });
+  assert.equal(writes.length, 1);
+  await send({ code });
+  assert.deepEqual(writes[1], { kind: "end", id, visitor: writes[0].visitor, members: true });
+  expire();
+  await send({ code });
+  assert.equal(writes.length, 2);
+});
+
+test("team with a reader session still skips research", async () => {
+  const { send, writes } = fixture({ id: crypto.randomUUID() }, null, false, "member");
+  const res = await send(research, { cookie: "labs-session=example" });
+  assert.equal(res.status, 204);
+  assert.deepEqual(writes, []);
+});
 
 test("forged country, author, title and visitor never enter the write", async () => {
   const { send, writes } = fixture();
@@ -246,6 +289,14 @@ test("visibility, client navigation and short-post reading", async () => {
   await fire(1000);
   assert.deepEqual(requests.at(-1), { path, host: post.host, from: "discord" });
   assert.deepEqual(requests.map(r => r.path), [post.path, undefined, path]);
+  cleanup();
+  path = "/research/next";
+  exports.ViewCounter();
+  await fire(1000);
+  assert.equal(requests.at(-1).path, path);
+  await fire(5100);
+  intersect([{ isIntersecting: true }]);
+  assert.deepEqual(requests.at(-1), { code: "accepted" });
   cleanup();
   assert.equal(timers.size, 0);
 });

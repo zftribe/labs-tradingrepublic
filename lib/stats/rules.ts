@@ -29,8 +29,9 @@ function page(path: unknown) {
   if (path === "/") return { kind: "home", slug: "" };
   if (path === "/search") return { kind: "search", slug: "" };
   if (typeof path !== "string") return null;
-  const match = /^\/(posts|tags|authors)\/([a-zA-Z0-9_-]+)$/.exec(path);
+  const match = /^\/(posts|research|tags|authors)\/([a-zA-Z0-9_-]+)$/.exec(path);
   if (!match) return null;
+  if (match[1] === "research") return { kind: "post", slug: match[2], members: true };
   return { kind: match[1].slice(0, -1), slug: match[2] };
 }
 
@@ -58,6 +59,7 @@ async function payload(request: Request) {
 }
 
 type Dependencies = {
+  isReader: () => Promise<boolean>;
   excludeTeam: () => Promise<Response | null>;
   write: (event: Json) => Promise<string | null>;
   secret: string;
@@ -80,7 +82,7 @@ async function record(write: Dependencies["write"], event: Json, cause: "view" |
   }
 }
 
-export async function countView(request: Request, { excludeTeam, write, secret }: Dependencies) {
+export async function countView(request: Request, { excludeTeam, isReader, write, secret }: Dependencies) {
   try {
     const { headers } = request;
     const site = headers.get("sec-fetch-site");
@@ -105,18 +107,19 @@ export async function countView(request: Request, { excludeTeam, write, secret }
     const sign = (ticket: string) => mac(`labs-end\0${visitor}\0${ticket}`);
     if ("code" in body) {
       if (typeof body.code !== "string") return ignored();
-      const match = /^([a-f0-9-]{36})\.(\d{13})\.([a-f0-9]{64})$/.exec(body.code);
+      const match = /^(m\.)?([a-f0-9-]{36})\.(\d{13})\.([a-f0-9]{64})$/.exec(body.code);
       if (!match) return ignored();
-      const [, id, issued, signature] = match;
+      const [, prefix = "", id, issued, signature] = match;
       const age = Date.now() - Number(issued);
       if (age < 5000 || age > 7200000 ||
-          !timingSafeEqual(Buffer.from(signature), Buffer.from(sign(id + "." + issued)))) return ignored();
-      await record(write, { kind: "end", id, visitor }, "completion");
+          !timingSafeEqual(Buffer.from(signature), Buffer.from(sign(prefix + id + "." + issued)))) return ignored();
+      if (prefix && !(await isReader())) return ignored();
+      await record(write, { kind: "end", id, visitor, ...(prefix && { members: true }) }, "completion");
       return ignored();
     }
 
     const target = page(body.path);
-    if (!target) return ignored();
+    if (!target || (target.members && !(await isReader()))) return ignored();
     const country = headers.get("x-vercel-ip-country") ?? "";
     const id = await record(write, {
       ...target, visitor,
@@ -125,7 +128,7 @@ export async function countView(request: Request, { excludeTeam, write, secret }
       source: sourceOf(body.from, body.host, new URL(request.url).hostname),
     }, "view");
     if (!id || target.kind !== "post") return ignored();
-    const ticket = id + "." + Date.now();
+    const ticket = (target.members ? "m." : "") + id + "." + Date.now();
     return Response.json({ code: ticket + "." + sign(ticket) }, {
       headers: { "Cache-Control": "no-store" },
     });

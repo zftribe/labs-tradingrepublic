@@ -14,7 +14,7 @@ function catalog(): PostRow[] {
   function row(id: string, title: string, authorId: string, views: number, viewsAll: number,
                publishedAt: string | null, slug = id): PostRow {
     return {
-      id, title, slug, authorId, publishedAt, status: publishedAt ? "published" : "draft",
+      id, title, slug, access: "public", authorId, publishedAt, status: publishedAt ? "published" : "draft",
       authorName: authorId === admin ? "Preview Admin" : authorId === "author-2" ? "Example Writer" : null,
       views, viewsAll, visitors: Math.ceil(views * 0.7), readEnd: null,
     };

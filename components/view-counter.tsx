@@ -31,7 +31,7 @@ export function ViewCounter() {
       landing.current = host === location.hostname ? { host: "", from: null } : { host, from };
     }
     const source = landing.current;
-    const post = path.startsWith("/posts/");
+    const post = path.startsWith("/posts/") || path.startsWith("/research/");
     let stopped = false;
     let sent = false;
     let code = "";
@@ -42,7 +42,7 @@ export function ViewCounter() {
     const visible = () => document.visibilityState === "visible" &&
       !("prerendering" in document && document.prerendering);
     const articleEnd = () => Array.from(document.querySelectorAll("[data-article-end]"))
-      .find((node) => node.getAttribute("data-article-end") === path.slice("/posts/".length));
+      .find((node) => node.getAttribute("data-article-end") === path.slice(path.lastIndexOf("/") + 1));
 
     function checkEnd() {
       if (!elapsed || !code || stopped || !visible()) return;

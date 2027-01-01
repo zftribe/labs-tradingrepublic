@@ -1,3 +1,4 @@
+import { researchClient } from "@/lib/research/types";
 import Link from "next/link";
 import { requireAdmin } from "@/lib/auth";
 import { PREVIEW, previewPosts, previewProfile } from "@/lib/preview";
@@ -37,9 +38,9 @@ function Actions({ post, updated }: {
 // moderation and editing available even if the stats service fails.
 async function catalog() {
   if (PREVIEW) return previewPosts;
-  const { data } = await createAdminClient()
+  const { data } = await researchClient(createAdminClient())
     .from("posts")
-    .select("id, title, status, author_id, updated_at")
+    .select("id, title, access, status, author_id, updated_at")
     .order("updated_at", { ascending: false });
   return data;
 }
@@ -92,7 +93,7 @@ export default async function AdminPostsPage({
               <li key={post.id} className={s.it}>
                 <div>
                   {post.title || "Untitled"}
-                  <small className="block">
+                  <small className="block">{"access" in post && post.access === "members" && "Members \u00b7 "}
                     {names?.get(post.author_id) ?? "Unknown"} · {post.status === "published" ? "Published" : "Draft"}
                   </small>
                 </div>

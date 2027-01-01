@@ -1,3 +1,4 @@
+import { researchClient } from "@/lib/research/types";
 import Link from "next/link";
 import { requireUser, teamClient } from "@/lib/auth";
 import { PREVIEW, previewPosts } from "@/lib/preview";
@@ -23,10 +24,10 @@ function Edit({ id, title, updated }: { id: string; title: string; updated?: str
 // Updated dates come from the editor, independently of the stats service.
 async function catalog(authorId: string) {
   if (PREVIEW) return previewPosts.filter((post) => post.author_id === authorId);
-  const db = await teamClient();
+  const db = researchClient(await teamClient());
   const { data } = await db
     .from("posts")
-    .select("id, title, status, updated_at")
+    .select("id, title, access, status, updated_at")
     .eq("author_id", authorId)
     .order("updated_at", { ascending: false });
   return data;
@@ -42,7 +43,7 @@ function EditorList({ posts }: { posts: Awaited<ReturnType<typeof catalog>> }) {
           <li key={post.id} className={s.it}>
             <div>
               {post.title || "Untitled"}
-              <small className="block">{post.status === "draft" ? "Draft" : "Published"}</small>
+              <small className="block">{"access" in post && post.access === "members" && "Members \u00b7 "}{post.status === "draft" ? "Draft" : "Published"}</small>
             </div>
             <div className={s.acts}>
               <Edit id={post.id} title={post.title} updated={post.updated_at} />
@@ -96,7 +97,7 @@ export default async function DashboardPage() {
               <ul className={s.list}>
                 {drafts.map((post) => (
                   <li key={post.id} className={s.it}>
-                    <div>{post.title || "Untitled"}</div>
+                    <div>{post.title || "Untitled"}{post.access === "members" && <small className="block">Members</small>}</div>
                     <div className={s.acts}>
                       <Edit id={post.id} title={post.title} updated={updated.get(post.id)} />
                     </div>

@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { researchAccess } from "@/lib/discord";
 import { teamIdentity } from "@/lib/auth";
 import { countView } from "@/lib/stats/rules";
 import { recordEvent } from "@/lib/stats/store";
@@ -28,6 +29,7 @@ export function POST(request: Request) {
         },
       });
     },
+    isReader: async () => (await researchAccess()) === "member",
     write: recordEvent,
     secret,
   });

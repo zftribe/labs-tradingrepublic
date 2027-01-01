@@ -67,6 +67,8 @@ function fixture(access = "visitor", post = member, profile = null) {
     } },
   });
   const imports = {
+    react: { Suspense: ({ children }) => children },
+    "@/components/view-counter": { ViewCounter: () => "Counter" },
     "react/jsx-runtime": jsx,
     "next/image": { default: "img" }, "next/link": { default: "a" },
     "next/navigation": {
@@ -105,6 +107,7 @@ test("locked page source contains only the teaser, even with no excerpt", async 
   const post = page(article);
   const html = await read(post);
   assert.doesNotMatch(html, marker);
+  assert.doesNotMatch(html, /Counter|data-article-end/);
   assert.match(html, /Member note/);
   assert.match(html, /Log in with Discord/);
   assert.equal(post.dynamic, "force-dynamic");
@@ -116,12 +119,28 @@ test("locked page source contains only the teaser, even with no excerpt", async 
 
 test("reader gets the article only when published and restricted, never in previews", async () => {
   const post = fixture("member").page(article);
-  assert.match(await read(post), /Private paragraph/);
+  assert.match(await read(post), /Private paragraph.*data-article-end="member-note".*Counter/);
   assert.doesNotMatch(JSON.stringify(await post.generateMetadata({ params })), marker);
   for (const change of [{ access: "public" }, { status: "draft" }]) {
     await assert.rejects(read(fixture("member", { ...member, ...change }).page(article)), /404/);
   }
   assert.equal(await read(fixture("renew").page(article)), "Renew");
+});
+
+for (const [role, id] of [["admin", "owner"], ["author", "author"]]) {
+  test(role + " can read without a reader session and is never counted", async () => {
+    for (const access of ["visitor", "role", "server", "renew", "member"]) {
+      const html = await read(fixture(access, member, { role, id }).page(article));
+      assert.match(html, /Private paragraph/);
+      assert.doesNotMatch(html, /Counter|data-article-end|Renew/);
+    }
+  });
+}
+
+test("another author gets only the locked teaser", async () => {
+  const html = await read(fixture("visitor", member, { role: "author", id: "other" }).page(article));
+  assert.match(html, /Members only/);
+  assert.doesNotMatch(html, marker);
 });
 
 test("a checked return can only suppress renewal and never unlock the body", async () => {

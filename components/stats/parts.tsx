@@ -105,7 +105,7 @@ export function PostList({ posts, base, all, actions }: ListProps) {
         <Link className={s.post} href={href}>
           <span>
             <span className={s.title}>{p.title || "Untitled"}</span>
-            <small>{actions && (draft ? "Draft · " : "Published · ")}
+            <small>{p.access === "members" && "Members \u00b7 "}{actions && (draft ? "Draft · " : "Published · ")}
               {p.publishedAt && postDate(p.publishedAt) + " · "}{p.authorName ?? "Deleted author"}</small>
           </span>
           {!draft && <>

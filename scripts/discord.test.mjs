@@ -302,6 +302,7 @@ for (const outcome of ["login_required", "access_denied", "outage", "cookies blo
     imports["next/server"] = await import("next/server.js");
     imports["react/jsx-runtime"] = jsx;
     imports["next/image"] = { default: () => null };
+    imports["@/components/sign-in-card"] = load("components/sign-in-card.tsx", imports);
     imports["./login-form"] = { LoginForm: () => null };
     imports["next/font/google"] = { Manrope: () => ({}), Cormorant_Garamond: () => ({}) };
     imports["lucide-react"] = { LockKeyhole: () => null };

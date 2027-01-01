@@ -9,12 +9,12 @@ const channels = [
   ["x", "X"], ["threads", "Threads"],
 ] as const satisfies readonly [Source, string][];
 
-export function CopyLinks({ slug }: { slug: string }) {
+export function CopyLinks({ path }: { path: string }) {
   const [message, setMessage] = useState("");
   const [manual, setManual] = useState("");
 
   async function copy([source, label]: (typeof channels)[number]) {
-    const url = new URL(`/posts/${encodeURIComponent(slug)}`, process.env.NEXT_PUBLIC_SITE_URL || window.location.origin);
+    const url = new URL(path, process.env.NEXT_PUBLIC_SITE_URL || window.location.origin);
     url.searchParams.set("from", source);
     setManual("");
     try {

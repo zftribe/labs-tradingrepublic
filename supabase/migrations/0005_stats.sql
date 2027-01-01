@@ -157,7 +157,9 @@ begin
       where r.id = (p_event->>'id')::uuid and s.day = r.day
         and r.code = sha256(convert_to(s.salt::text || visitor, 'UTF8'))
         and r.created_at between now() - interval '2 hours' and now() - interval '5 seconds'
-        and exists (select from public.posts p where p.id = r.post_id and p.status = 'published')
+        and exists (select from public.posts p where p.id = r.post_id and p.status = 'published'
+          and coalesce(to_jsonb(p)->>'access','public') =
+            case when p_event->'members' = 'true'::jsonb then 'members' else 'public' end)
       returning r.* into receipt;
     if not found then return null; end if;
     foreach scope_key in array array['site','author:'||receipt.author_id,'post:'||receipt.post_id] loop
@@ -173,8 +175,13 @@ begin
       and device in ('computer','phone')) is not true then return null; end if;
 
   if kind = 'post' then
-    select id, author_id into pid, aid from public.posts
-      where slug = slug_value and status = 'published' for share;
+    -- 0006 adds access. Before it (and after undo) every post is public.
+    -- Match the server-verified route while locking the same published row.
+    select id, author_id into pid, aid from public.posts p
+      where slug = slug_value and status = 'published'
+        and coalesce(to_jsonb(p)->>'access','public') =
+          case when p_event->'members' = 'true'::jsonb then 'members' else 'public' end
+      for share;
     if not found then return null; end if;
     scopes := array['site','author:'||aid,'post:'||pid];
   else
@@ -303,7 +310,7 @@ begin
   ) into result;
 
   with visible as (
-    select p.*,a.display_name,(p.published_at at time zone 'Asia/Manila')::date as pub_day
+    select p.*,coalesce(to_jsonb(p)->>'access','public') as audience,a.display_name,(p.published_at at time zone 'Asia/Manila')::date as pub_day
     from public.posts p left join public.profiles a on a.id = p.author_id
     where (p_scope = 'site' or p.author_id = p_caller or (p_scope = 'post' and is_admin))
       and (p_scope <> 'post' or p.id = p_post)
@@ -317,7 +324,7 @@ begin
     ) t
   )
   select coalesce(jsonb_agg(jsonb_build_object(
-    'id',id,'title',title,'slug',slug,'status',status,'publishedAt',published_at,
+    'id',id,'title',title,'slug',slug,'access',audience,'status',status,'publishedAt',published_at,
     'authorId',author_id,'authorName',display_name,'views',hits,'visitors',uniques,
     'viewsAll',lifetime,'readEnd',ends
   ) order by hits desc,published_at desc nulls last,id),'[]'),

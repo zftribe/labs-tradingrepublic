@@ -18,9 +18,9 @@ function load(file, imports = {}, env = {}) {
   });
   const exports = {};
   runInNewContext(outputText, {
-    exports, process: { env },
+    exports, process: { env }, URL, navigator: imports.navigator,
     require(name) {
-      if (name === "react") return React;
+      if (name === "react") return imports.react ?? React;
       if (name === "react/jsx-runtime") return imports[name] ?? jsx;
       if (name === "server-only") return {};
       if (name.endsWith("/stats.module.css")) return { default: {} };
@@ -128,11 +128,11 @@ test("source and country breakdowns have labelled tables and human-readable keys
   assert.match(html, /<table aria-label="Who is reading".*Philippines.*<\/table>/);
 });
 
-function postPage(store = parts) {
+function postPage(store = parts, copy = load("components/stats/copy-links.tsx")) {
   return load("components/stats/post-view.tsx", {
     "next/link": link, "next/navigation": { notFound() { throw Error("404"); } },
     "@/lib/preview": preview, "./states": states, "./parts": store,
-    "./copy-links": load("components/stats/copy-links.tsx"),
+    "./copy-links": copy,
   }).PostView;
 }
 
@@ -315,6 +315,7 @@ test("Other comes last in both charts and tables even as the largest group", asy
 
 test("My posts includes the Manila publication year and update year", async () => {
   const page = load("app/dashboard/page.tsx", {
+    "@/lib/research/types": load("lib/research/types.ts"),
     "next/link": link, "@/lib/auth": { requireUser: async () => preview.previewProfile },
     "@/lib/preview": preview, "@/components/stats/parts": parts,
     "@/components/stats/states": states, "./actions": { createDraft: "/example" },
@@ -334,4 +335,28 @@ test("Overview preview can show a comparable prior month and the first month", a
   const extended = await store.getReport(admin, 60, "site", true);
   assert.ok(extended.days.every(d => !d.imported));
   assert.equal(extended.days.slice(0, 30).reduce((n, d) => n + d.views, 0), withHistory.previous.views);
+});
+
+test("Members label, View and all tagged links use research in both workspaces", async () => {
+  const report = await parts.getPostReport(admin, "p1", 30);
+  const post = { ...report.post, access: "members" };
+  const urls = [];
+  const copy = load("components/stats/copy-links.tsx", {
+    react: { useState: () => ["", () => {}] },
+    navigator: { clipboard: { writeText: url => urls.push(url) } },
+  }, { NEXT_PUBLIC_SITE_URL: "https://example.test" });
+  const page = postPage({ ...parts, getPostReport: () => Promise.resolve({ ...report, post }) }, copy);
+  for (const base of ["/admin", "/dashboard"]) {
+    assert.match(render(parts.PostList, { base, posts: [post] }), /Members/);
+    const tree = await page({ base, profile: preview.previewProfile, id: post.id });
+    const html = renderToStaticMarkup(tree);
+    assert.match(html, /Members/);
+    assert.ok(html.includes('href="/research/' + post.slug + '"'));
+    const share = tree.props.children.find(child => child?.type === copy.CopyLinks);
+    const buttons = copy.CopyLinks(share.props).props.children[1].props.children;
+    urls.length = 0;
+    for (const button of buttons) await button.props.onClick();
+    assert.deepEqual(urls, ["discord", "facebook", "youtube", "x", "threads"].map(
+      source => "https://example.test/research/" + post.slug + "?from=" + source));
+  }
 });

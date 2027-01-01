@@ -32,6 +32,7 @@ export async function PostView({ base, profile, id, all = false }: {
     ? Math.round(native.views * 100 / siteViews) + "% of all Labs views" + counted(site).since
     : "On this post";
   const published = post.status === "published";
+  const permalink = `/${post.access === "members" ? "research" : "posts"}/${encodeURIComponent(post.slug)}`;
   const available = !PREVIEW || Boolean(previewPostById(post.id));
 
   return (
@@ -41,6 +42,7 @@ export async function PostView({ base, profile, id, all = false }: {
         <div>
           <h1>{post.title || "Untitled"}</h1>
           <p className={s.mut}>
+            {post.access === "members" && <small>Members &middot; </small>}
             {published ? "Published" : "Draft"}
             {published && post.publishedAt && ` ${postDate(post.publishedAt)}`} by {post.authorName || "Deleted author"}.
             {days.length > 0 && ` Numbers for ${period(days)}.`}
@@ -48,7 +50,7 @@ export async function PostView({ base, profile, id, all = false }: {
         </div>
         {available && (
           <div className={s.acts}>
-            {published && <Link className={s.btn} href={`/posts/${encodeURIComponent(post.slug)}`}>View</Link>}
+            {published && <Link className={s.btn} href={permalink}>View</Link>}
             <Link className={`${s.btn} ${s.gold}`} href={`${path}/edit`}>Edit</Link>
           </div>
         )}
@@ -60,7 +62,7 @@ export async function PostView({ base, profile, id, all = false }: {
         <ReadEnd {...report} />
       </div>
       {totals.views > 0 ? <Audience report={report} post /> : <Empty>No views yet.</Empty>}
-      {published && available && <CopyLinks slug={post.slug} />}
+      {published && available && <CopyLinks path={permalink} />}
     </main>
   );
 }

@@ -42,7 +42,7 @@ test("Research migration, teaser access, media and undo", async t => {
       select string_to_array($1, '/')
     $$;
   `);
-  for (const file of ["0001_init", "0002_draft_import", "0003_draft_import_config", "0004_discord"]) {
+  for (const file of ["0001_init", "0002_draft_import", "0003_draft_import_config", "0004_discord", "0005_stats"]) {
     await db.exec(read("supabase/migrations/" + file + ".sql"));
   }
   await db.exec(`
@@ -62,6 +62,22 @@ test("Research migration, teaser access, media and undo", async t => {
     -- Even if an unrelated future policy is permissive, this bucket stays closed.
     create policy "permissive read" on storage.objects for select using (true);
   `);
+  await t.test("members views and receipts cannot use public paths", async () => {
+    const visitor = "a".repeat(64);
+    const view = { kind: "post", slug: "research", visitor, source: "discord", country: "PH", device: "phone" };
+    const write = async event => (await db.query("select stats_write($1) as result", [JSON.stringify(event)])).rows[0].result;
+    assert.equal(await write(view), null);
+    assert.equal(await write({ ...view, slug: "legacy", members: true }), null);
+    const receipt = await write({ ...view, members: true });
+    assert.ok(receipt);
+    await db.exec("update labs_stats.receipts set created_at = now() - interval '10 seconds'");
+    const end = { kind: "end", id: receipt, visitor };
+    assert.equal(await write(end), null);
+    assert.equal(await write({ ...end, members: true }), "counted");
+    const [{ report }] = await rows("select stats_report('" + author + "','30','mine') as report");
+    const row = report.posts.find(p => p.id === id);
+    assert.deepEqual([row.access, row.views, row.readEnd], ["members", 1, 1]);
+  });
   const privateRead = "select content_html,content_json from posts where slug='research'";
   for (const role of ["anon", "authenticated"]) {
     await t.test(role + " has only the teaser and public content", async () => {
@@ -111,5 +127,11 @@ test("Research migration, teaser access, media and undo", async t => {
   assert.deepEqual(await rows("select slug from posts"), [{ slug: "legacy" }]);
   assert.deepEqual(await rows("select name from storage.objects"), [{ name: "public.png" }]);
   await db.exec("reset role");
-  await db.exec(up);
+  for (const file of ["0005_stats", "0004_discord"]) {
+    await db.exec(read("supabase/rollback/" + file + ".sql"));
+  }
+  for (const file of ["0004_discord", "0005_stats", "0006_research"]) {
+    await db.exec(read("supabase/migrations/" + file + ".sql"));
+  }
+  assert.deepEqual(await rows("select access from posts"), [{ access: "public" }]);
 });
