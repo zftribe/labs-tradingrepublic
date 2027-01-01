@@ -1,6 +1,6 @@
 # TR Labs handoff
 
-2027-01-01 | Codex | codex/labs-stats-join | HQ #286 | PREPARED locally. Joined stats store, counter, imports, charts and sign-in UI fixes 1-15. Node 24 passed 72 tests including PGlite undo/reapply, types and lint passed. Ops to verify browser captures, timings, production sample exclusion and Node 20.
+2027-01-01 | Codex | codex/labs-stats-join | HQ #286 | PREPARED locally. Joined stats store, counter, imports, charts and sign-in fixes 1-12 and 14-15. Citizen unchanged from fa1bffac. Node 24 passed 71 tests including PGlite undo/reapply, types and lint passed. Ops to verify browser captures, timings, production sample exclusion and Node 20.
 2027-01-01 | Codex | codex/labs-discord-signin | HQ #286 | PREPARED, local commit only
 
 One Discord login in app/auth/discord and lib/discord.ts. Private link/session tables, counters and undo in supabase/migrations/0004_discord.sql and supabase/rollback/0004_discord.sql. Team access uses a server-checked opaque cookie. Reader sessions have no profile. Password login remains available. Account and invite flows link existing accounts. Admin people actions verify a fresh password for Discord sessions. Dashboard posts and editor are owner-only with a separate admin editing route. Discord editor, media and profile operations check access server-side because Discord never issues a Supabase user JWT. SETUP.md covers bootstrap, settings and rollback.

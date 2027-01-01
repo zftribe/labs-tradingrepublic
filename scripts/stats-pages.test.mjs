@@ -335,16 +335,3 @@ test("Overview preview can show a comparable prior month and the first month", a
   assert.ok(extended.days.every(d => !d.imported));
   assert.equal(extended.days.slice(0, 30).reduce((n, d) => n + d.views, 0), withHistory.previous.views);
 });
-
-test("Citizen shares the login card, logo and heading with Discord first", () => {
-  const card = load("components/sign-in-card.tsx", {
-    "next/image": { default: ({ alt, src }) => React.createElement("img", { alt, src }) },
-  });
-  const page = load("app/citizen/page.tsx", {
-    "next/link": link, "@/components/sign-in-card": card,
-  });
-  const html = render(page.default, {});
-  assert.match(html, /bg-card.*alt="Trading Republic".*font-display.*font-bold.*Become a Citizen/);
-  assert.match(html, /Member research is for Citizens and Eternals/);
-  assert.match(html, /bg-\[#5865f2\].*https:\/\/discord\.gg\/[^"]+">Join Trading Republic on Discord<\/a>.*href="\/login">Back to sign in/);
-});
