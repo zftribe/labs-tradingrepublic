@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { requireAdmin, requireUser, teamClient } from "@/lib/auth";
 import { PostEditor } from "@/components/editor/post-editor";
 import { PREVIEW, previewPostById } from "@/lib/preview";
+import { researchClient } from "@/lib/research/types";
 
 export async function EditPost({ id, admin = false }: { id: string; admin?: boolean }) {
   const profile = admin ? await requireAdmin() : await requireUser();
@@ -10,11 +11,11 @@ export async function EditPost({ id, admin = false }: { id: string; admin?: bool
     const post = previewPostById(id);
     if (!post) notFound();
     return (
-      <PostEditor post={post} initialTags={[]} preview />
+      <PostEditor post={{ ...post, access: "public" }} initialTags={[]} preview />
     );
   }
 
-  const supabase = await teamClient();
+  const supabase = researchClient(await teamClient());
 
   const { data: post } = await supabase
     .from("posts")

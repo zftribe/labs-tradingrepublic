@@ -17,6 +17,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       .from("posts")
       .select("slug, updated_at, published_at")
       .eq("status", "published")
+      .eq("access", "public")
       .order("published_at", { ascending: false });
     posts = data;
   }

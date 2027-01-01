@@ -8,14 +8,16 @@ import { ExternalLink, Loader2, Trash2 } from "lucide-react";
 import { uploadImage } from "@/lib/upload-image";
 import { getExtensions } from "@/lib/tiptap/extensions";
 import { cleanTiptapDoc } from "@/lib/tiptap/clean";
+import { hasImage, imageWarning } from "@/lib/research/images";
+import type { PostAccess, ResearchPost } from "@/lib/research/types";
 import {
+  changePostAccess,
   savePost,
   setPostTags,
   publishPost,
   unpublishPost,
   deletePost,
 } from "@/app/dashboard/actions";
-import type { Post } from "@/lib/database.types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -31,7 +33,7 @@ export function PostEditor({
   initialTags,
   preview = false,
 }: {
-  post: Post;
+  post: ResearchPost;
   initialTags: string[];
   preview?: boolean;
 }) {
@@ -40,8 +42,14 @@ export function PostEditor({
   const coverInputRef = useRef<HTMLInputElement>(null);
 
   const [status, setStatus] = useState(post.status);
+  const [access, setAccess] = useState(post.access);
+  // Paste/drop and autosave callbacks can outlive the render that created them.
+  const audience = useRef(post.access);
+  const [accessError, setAccessError] = useState("");
+  const [changingAccess, setChangingAccess] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>("idle");
-  const [uploading, setUploading] = useState(false);
+  const [uploads, setUploads] = useState(0);
+  const uploading = uploads > 0;
   const [publishing, setPublishing] = useState(false);
 
   // Latest values, read inside the debounced save without stale closures.
@@ -112,7 +120,8 @@ export function PostEditor({
     }
     setSaveState("saving");
     try {
-      await savePost(post.id, {
+      const result = await savePost(post.id, {
+        access: audience.current,
         title: title.current.trim() || "Untitled",
         excerpt: excerpt.current.trim() || null,
         cover_image_url: cover.current || null,
@@ -121,6 +130,11 @@ export function PostEditor({
         // every media node's src. Round-trip to plain objects first.
         content_json: JSON.parse(JSON.stringify(editor.getJSON())),
       });
+      if (result.error) {
+        setSaveState("idle");
+        toast.error(result.error);
+        return false;
+      }
       setSaveState("saved");
       return true;
     } catch {
@@ -136,11 +150,37 @@ export function PostEditor({
     saveTimer.current = setTimeout(doSave, 1200);
   }, [doSave]);
 
-  async function uploadFile(file: File): Promise<string> {
+  async function changeAccess(next: PostAccess) {
+    setAccessError("");
+    if (!editor || next === access) return;
+    if (hasImage(JSON.parse(JSON.stringify(editor.getJSON())))) {
+      setAccessError(imageWarning);
+      return;
+    }
+    if ((status === "published" || next === "public") && !window.confirm(next === "public"
+      ? "Allow anyone to read this post? Published posts become public immediately."
+      : "Limit this post to Citizen and Eternals members immediately? The title, cover, excerpt and date stay public.")) return;
+    setChangingAccess(true);
+    try {
+      const error = preview ? null : await changePostAccess(post.id, access, next);
+      if (error) {
+        setAccessError(error);
+        return;
+      }
+      audience.current = next;
+      setAccess(next);
+    } catch {
+      setAccessError("Couldn’t change access. Reload to check before uploading pictures.");
+    } finally {
+      setChangingAccess(false);
+    }
+  }
+
+  async function uploadFile(file: File, isCover = false): Promise<string> {
     if (preview) {
       throw new Error("preview");
     }
-    return uploadImage(file, post.id);
+    return uploadImage(file, post.id, audience.current, isCover);
   }
 
   // Upload a File and insert it at the cursor — shared by the toolbar button,
@@ -152,14 +192,14 @@ export function PostEditor({
       toast.info("Uploads are disabled in preview mode.");
       return;
     }
-    setUploading(true);
+    setUploads(n => n + 1);
     try {
       const url = await uploadFile(file);
       ed.chain().focus().setImage({ src: url, alt: file.name }).run();
     } catch {
       toast.error("Image upload failed");
     } finally {
-      setUploading(false);
+      setUploads(n => n - 1);
     }
   }
 
@@ -211,17 +251,17 @@ export function PostEditor({
 
   async function handleCroppedCover(blob: Blob) {
     closeCropper();
-    setUploading(true);
+    setUploads(n => n + 1);
     try {
       const file = new File([blob], "cover.jpg", { type: "image/jpeg" });
-      const url = await uploadFile(file);
+      const url = await uploadFile(file, true);
       cover.current = url;
       setCoverPreview(url);
       scheduleSave();
     } catch {
       toast.error("Cover upload failed");
     } finally {
-      setUploading(false);
+      setUploads(n => n - 1);
     }
   }
 
@@ -247,6 +287,7 @@ export function PostEditor({
     setPublishing(true);
     try {
       const wasPublished = status === "published";
+      if (saveTimer.current) clearTimeout(saveTimer.current);
       // Don't publish stale content if the save failed.
       const saved = await doSave();
       if (!saved) {
@@ -254,7 +295,7 @@ export function PostEditor({
         return;
       }
       await saveTags();
-      await publishPost(post.id);
+      await publishPost(post.id, audience.current);
       setStatus("published");
       toast.success(wasPublished ? "Changes are live" : "Published");
       router.refresh();
@@ -298,7 +339,7 @@ export function PostEditor({
   }
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-8">
+    <div className="mx-auto w-full max-w-3xl px-4 py-8" inert={changingAccess}>
       {/* Top bar */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -316,7 +357,7 @@ export function PostEditor({
         <div className="flex items-center gap-2">
           {status === "published" && (
             <Button asChild variant="ghost" size="sm">
-              <a href={`/posts/${post.slug}`} target="_blank" rel="noreferrer">
+              <a href={`/${access === "members" ? "research" : "posts"}/${post.slug}`} target="_blank" rel="noreferrer">
                 View <ExternalLink className="ml-1 h-3.5 w-3.5" />
               </a>
             </Button>
@@ -331,7 +372,7 @@ export function PostEditor({
               Unpublish
             </Button>
           )}
-          <Button size="sm" onClick={handlePublish} disabled={publishing}>
+          <Button size="sm" onClick={handlePublish} disabled={publishing || uploading}>
             {publishing ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : status === "published" ? (
@@ -349,6 +390,27 @@ export function PostEditor({
             <Trash2 className="h-4 w-4 text-destructive" />
           </Button>
         </div>
+      </div>
+
+      <div className="mb-6 grid gap-2">
+        <Label htmlFor="access">Who can read this post?</Label>
+        <select
+          id="access"
+          value={access}
+          disabled={!editor || uploading || publishing || changingAccess || saveState === "saving"}
+          onChange={(event) => void changeAccess(event.target.value as PostAccess)}
+          aria-describedby="access-help"
+          className="h-11 w-full rounded-lg border border-input bg-card px-3 text-sm sm:w-80"
+        >
+          <option value="public">Public</option>
+          <option value="members">ZFT Research · Members only</option>
+        </select>
+        <p id="access-help" className="text-sm text-muted-foreground">
+          {access === "members"
+            ? "Only Citizen and Eternals members can read the body. The title, date, cover and excerpt are public."
+            : "Anyone can read a published post. Choose members only before uploading private pictures."}
+        </p>
+        {accessError && <p role="alert" className="text-sm text-destructive">{accessError}</p>}
       </div>
 
       {/* Cover */}
@@ -419,6 +481,7 @@ export function PostEditor({
       <div className="rounded-xl border border-border bg-card">
         <Toolbar
           editor={editor}
+          membersOnly={access === "members"}
           onPickImage={() => fileInputRef.current?.click()}
           uploading={uploading}
         />

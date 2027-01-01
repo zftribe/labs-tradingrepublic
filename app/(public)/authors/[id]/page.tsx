@@ -62,6 +62,7 @@ export default async function AuthorPage({
       .select("id, title, slug, excerpt, cover_image_url, published_at")
       .eq("author_id", id)
       .eq("status", "published")
+      .eq("access", "public")
       .order("published_at", { ascending: false });
     posts = data;
   }

@@ -6,7 +6,8 @@ import { createPublicClient } from "@/utils/supabase/public";
 import { Badge } from "@/components/ui/badge";
 import { PREVIEW, previewPostBySlug, previewProfile } from "@/lib/preview";
 
-export const revalidate = 60;
+// A public article can become members-only. Do not serve stale article HTML.
+export const dynamic = "force-dynamic";
 
 function formatDate(date: string | null) {
   if (!date) return "";
@@ -26,6 +27,7 @@ async function getPost(slug: string) {
       "id, title, slug, excerpt, cover_image_url, content_html, published_at, author_id",
     )
     .eq("slug", slug)
+    .eq("access", "public")
     .eq("status", "published")
     .maybeSingle();
   return data;

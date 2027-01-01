@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { finishDiscord, take } from "@/lib/discord";
+import { finishDiscord, researchPath, stateName, take } from "@/lib/discord";
 import { createClient } from "@/utils/supabase/server";
 
 export async function GET(request: NextRequest) {
-  let path = "/login?error=discord";
+  const intent = request.cookies.get(stateName)?.value.split(".")[0];
+  let path = researchPath(intent ?? null) ?? "/login?error=discord";
   try {
     const ip = request.headers.get("x-vercel-forwarded-for") ?? "local";
     if (await take("callback:" + ip, 30)) {

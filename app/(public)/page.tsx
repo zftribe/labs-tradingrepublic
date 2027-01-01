@@ -31,14 +31,15 @@ export default async function HomePage() {
     const supabase = createPublicClient();
     const { data, error } = await supabase.from("posts")
       .select("id, title, slug, excerpt, cover_image_url, published_at, author_id")
-      .eq("status", "published").order("published_at", { ascending: false });
+      .eq("status", "published").eq("access", "public").order("published_at", { ascending: false });
     if (error) throw new Error("Unable to load published articles.");
     posts = data ?? [];
     const featured = posts.find((post) => post.slug === featuredSlug);
     if (featured) {
       const [profile, article] = await Promise.all([
         supabase.from("profiles").select("display_name").eq("id", featured.author_id).single(),
-        supabase.from("posts").select("content_html").eq("id", featured.id).eq("status", "published").single(),
+        supabase.from("posts").select("content_html").eq("id", featured.id)
+          .eq("status", "published").eq("access", "public").single(),
       ]);
       author = profile.data?.display_name ?? null;
       minutes = readMinutes(article.data?.content_html ?? null);

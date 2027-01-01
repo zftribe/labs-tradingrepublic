@@ -71,13 +71,35 @@ header or all requests share the fallback bucket.
 
 Existing team members sign in by password once and choose Connect Discord
 under Account. Invitees save a password before linking. Team sessions last
-eight hours and check current roles on each request. Readers get 30 minutes
-and must sign in again to refresh membership. No provider credentials persist.
+eight hours and check current roles on each request. Research readers get one
+hour. No provider credentials persist.
 Disconnecting or deleting an account cascades to its Discord sessions.
 
 To roll back, restore the previous application first. Back up the private
 links securely if needed. Running `supabase/rollback/0004_discord.sql` removes
 all links, Discord sessions and counters. Password accounts and posts remain.
+
+### ZFT Research
+
+Migration `0006_research.sql` requires the existing posts and storage policies.
+Apply it before the new application after release approval. No new settings
+are required. Existing posts default to public. Only the title, slug, excerpt,
+cover and publication date of published research appear in the listing.
+Keep the cover and excerpt suitable for visitors. Choose members access before
+uploading body pictures. The editor refuses to move posts with body pictures
+between audiences. Previously public files and copies cannot be recalled.
+
+Research uses the existing Discord start, callback, rate limits and session
+table. A signed reader cookie is checked against the private session digest.
+A one-day hint can trigger a new authorization with prompt=none after expiry
+but grants no access. A failed check leaves the article locked. Sign out
+clears reader and team sessions. Linked authors still need a qualifying role
+to read through Research. Editors can preview their own uploads.
+
+Keep the access policy in place during rollback. The corresponding 0006 undo
+refuses to run while any members row remains, including drafts. Do not change
+access to public to bypass that refusal. The private bucket and its restrictive
+storage policy survive rollback. Coordinate any archive separately.
 
 ## 5. Run it
 

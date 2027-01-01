@@ -50,6 +50,7 @@ export default async function TagPage({
         )
         .in("id", postIds)
         .eq("status", "published")
+        .eq("access", "public")
         .order("published_at", { ascending: false })
     : { data: [] };
 

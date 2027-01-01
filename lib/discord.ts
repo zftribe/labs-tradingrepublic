@@ -1,10 +1,12 @@
 import "server-only";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { createAdminClient } from "@/utils/supabase/admin";
 
 const prefix = process.env.NODE_ENV === "production" ? "__Host-" : "";
 export const sessionName = prefix + "labs-session";
+const readerName = prefix + "labs-reader";
+const hintName = prefix + "labs-research";
 export const stateName = prefix + "labs-discord-state";
 export const flags = {
   httpOnly: true, secure: process.env.NODE_ENV === "production",
@@ -33,7 +35,52 @@ export async function currentDiscord() {
   return link ? { reader: false as const, id: link.profile_id } : null;
 }
 
+// Separate cookie names let linked editors read as members without replacing
+// their team session. Both use the same revocable digest store and callback.
+function signReader(payload: string) {
+  return createHmac("sha256", config().client_secret).update("reader:" + payload).digest("hex");
+}
+
+export async function readerTimeLeft() {
+  const value = (await cookies()).get(readerName)?.value;
+  return Math.max(0, Number(value?.split(".")[1]) - Date.now()) || 0;
+}
+
+export async function researchAccess() {
+  try {
+    const jar = await cookies();
+    const value = jar.get(readerName)?.value;
+    if (!value) {
+      // A hint can trigger a fresh check or show a denial. It grants nothing.
+      const hint = jar.get(hintName)?.value;
+      if (hint === "role" || hint === "server" || hint === "renew") return hint;
+      return "visitor";
+    }
+    if (!/^[a-f0-9]{64}\.\d{13}\.[a-f0-9]{64}$/.test(value)) return "visitor";
+    const [token, expires, signature] = value.split(".");
+    if (!timingSafeEqual(Buffer.from(signature), Buffer.from(signReader(token + "." + expires)))) return "visitor";
+    if (Number(expires) <= Date.now()) return "renew";
+    const { data, error } = await createAdminClient().from("discord_sessions").select("link_id")
+      .eq("digest", hash(value)).gt("expires_at", new Date().toISOString()).maybeSingle();
+    return !error && data?.link_id === null ? "member" : "visitor";
+  } catch {
+    return "visitor";
+  }
+}
+
+export async function clearReader() {
+  const jar = await cookies();
+  const value = jar.get(readerName)?.value;
+  jar.set(readerName, "", { ...flags, maxAge: 0 });
+  jar.set(hintName, "", { ...flags, maxAge: 0 });
+  if (value) {
+    const { error } = await createAdminClient().from("discord_sessions").delete().eq("digest", hash(value));
+    if (error) throw new Error("Session unavailable");
+  }
+}
+
 export async function clearDiscord() {
+  await clearReader();
   const jar = await cookies();
   const value = jar.get(sessionName)?.value;
   jar.set(stateName, "", { ...flags, maxAge: 0 });
@@ -44,14 +91,18 @@ export async function clearDiscord() {
 }
 
 async function issue(linkId: string | null) {
-  const value = nonce();
-  const maxAge = linkId ? 28800 : 1800;
+  const maxAge = linkId ? 28800 : 3600;
+  const expires = Date.now() + maxAge * 1000;
+  const payload = nonce() + "." + expires;
+  const value = linkId ? nonce() : payload + "." + signReader(payload);
   const { error } = await createAdminClient().from("discord_sessions").insert({
     digest: hash(value), link_id: linkId,
-    expires_at: new Date(Date.now() + maxAge * 1000).toISOString(),
+    expires_at: new Date(expires).toISOString(),
   });
   if (error) throw new Error("Session unavailable");
-  (await cookies()).set(sessionName, value, { ...flags, maxAge });
+  const jar = await cookies();
+  jar.set(linkId ? sessionName : readerName, value, { ...flags, maxAge });
+  if (!linkId) jar.set(hintName, "renew", { ...flags, maxAge: 86400 });
 }
 
 export function config() {
@@ -61,6 +112,10 @@ export function config() {
   if (!site || !client_id || !client_secret) throw new Error("Discord unavailable");
   const redirect_uri = new URL("/auth/discord/callback", site).href;
   return { client_id, client_secret, redirect_uri };
+}
+
+export function researchPath(input: string | null) {
+  return input && /^\/research(?:\/[a-z0-9-]{1,256})?$/.test(input) ? input : null;
 }
 
 const api = "https://discord.com/api/v10";
@@ -80,7 +135,8 @@ export async function finishDiscord(params: URLSearchParams, account: string | n
     throw new Error("Restart sign-in");
   }
   const [intent, expires] = pending.split(".");
-  if (!(Number(expires) > Date.now()) || intent !== (account ?? "login")
+  const next = researchPath(intent);
+  if (!(Number(expires) > Date.now()) || (!next && intent !== (account ?? "login"))
       || !await take("state:" + pending) || !await take("code:" + code)) {
     throw new Error("Expired sign-in");
   }
@@ -99,6 +155,7 @@ export async function finishDiscord(params: URLSearchParams, account: string | n
   if (typeof id !== "string" || !/^\d{17,20}$/.test(id)) throw new Error("Invalid identity");
 
   const db = createAdminClient();
+  if (next) return checkMembership(headers, next);
   if (account) {
     const { error } = await db.from("discord_links").insert({ profile_id: account, discord_id: id });
     return error ? "/dashboard/account?discord=failed" : "/dashboard/account";
@@ -115,12 +172,20 @@ export async function finishDiscord(params: URLSearchParams, account: string | n
     return data.role === "admin" ? "/admin" : "/dashboard";
   }
 
+  return checkMembership(headers, "/research");
+}
+
+async function checkMembership(headers: HeadersInit, next: string) {
+  async function deny(reason: "server" | "role") {
+    (await cookies()).set(hintName, reason, { ...flags, maxAge: 3600 });
+    return "/citizen";
+  }
   const member = await discord("/users/@me/guilds/605759828530561059/member", { headers });
-  if (member.status === 404) return "/citizen";
+  if (member.status === 404) return deny("server");
   if (!member.ok) throw new Error("Membership unavailable");
   const { roles } = await member.json();
   if (!Array.isArray(roles) || !roles.some(role =>
-    role === "1042025686841430057" || role === "857483565646348288")) return "/citizen";
+    role === "1042025686841430057" || role === "857483565646348288")) return deny("role");
   await issue(null);
-  return "/research";
+  return next;
 }
