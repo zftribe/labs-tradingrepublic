@@ -1,0 +1,163 @@
+import "server-only";
+import Link from "next/link";
+import type { ReactNode } from "react";
+import type { DayCount, PostRow, Report, Share, Totals } from "@/lib/stats/types";
+import { Empty } from "./states";
+import s from "./stats.module.css";
+
+export { getAuthors, getReport, getPostReport } from "@/lib/stats/sample";
+
+export const format = (n: number) => n.toLocaleString("en-US");
+export const shortDate = (iso: string) => new Date(iso).toLocaleDateString("en-US", {
+  timeZone: "Asia/Manila", month: "short", day: "numeric",
+});
+
+export function period(days: DayCount[]) {
+  if (!days.length) return "";
+  const dates = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Manila", month: "long", day: "numeric", year: "numeric",
+  });
+  return dates.formatRange(new Date(days[0].day), new Date(days[days.length - 1].day))
+    .replace(/\s*–\s*/, " to ");
+}
+
+export function headline(report: Report) {
+  const { views } = report.totals;
+  const best = report.posts.reduce((n, post) => post.status === "published" ? Math.max(n, post.views) : n, 0);
+  if (views > 0 && best <= views) {
+    if (best * 4 === views) return "One post brought a quarter of your views";
+    if (best * 2 === views) return "One post brought half of your views";
+    if (best * 2 > views) return "One post brought more than half of your views";
+  }
+  return "Your last 30 days";
+}
+
+export function Tile({ label, value, note }: { label: string; value: ReactNode; note?: ReactNode }) {
+  return <div className={s.card}>
+    <small>{label}</small>
+    <div className={s.big}>{value}</div>
+    {note && <small>{note}</small>}
+  </div>;
+}
+
+export function ReadEnd({ totals: { views, readEnd } }: { totals: Totals }) {
+  const ready = readEnd !== null && views > 0;
+  return <Tile label="Read to the end"
+    value={ready ? percent(readEnd, views) : "Not yet"}
+    note={ready ? `${format(readEnd)} of ${format(views)} views` : "Waiting for reading data"} />;
+}
+
+export function RankingRange({ base, all }: { base: string; all: boolean }) {
+  return <div className={s.seg} role="group" aria-label="Rank posts by">
+    <Link href={base} scroll={false} aria-current={!all ? "page" : undefined}>30 days</Link>
+    <Link href={base + (base.includes("?") ? "&" : "?") + "rank=all"} scroll={false}
+      aria-current={all ? "page" : undefined}>Since June</Link>
+  </div>;
+}
+
+type ListProps = {
+  posts: PostRow[];
+  base: "/admin" | "/dashboard";
+  all?: boolean;
+  actions?: (post: PostRow) => ReactNode;
+};
+
+export function PostList({ posts, base, all, actions }: ListProps) {
+  const count = (p: PostRow) => all ? p.viewsAll : p.views;
+  const sorted = [...posts].sort((a, b) => count(b) - count(a));
+  const max = sorted.length ? count(sorted[0]) : 0;
+  if (!sorted.length) return <Empty>No posts yet.</Empty>;
+  return <ol className={s.list}>
+    {sorted.map(p => {
+      const draft = p.status === "draft";
+      const href = `${base}/posts/${encodeURIComponent(p.id)}` + (draft ? "/edit" : all ? "?rank=all" : "");
+      return <li key={p.id} className={s.entry}>
+        <Link className={s.post} href={href}>
+          <span>
+            <span className={s.title}>{p.title || "Untitled"}</span>
+            <small>{actions && (draft ? "Draft · " : "Published · ")}
+              {p.publishedAt && shortDate(p.publishedAt) + " · "}{p.authorName ?? "Deleted author"}</small>
+          </span>
+          {!draft && <>
+            <span className={s.count}>{format(count(p))}</span>
+            <Meter value={count(p)} max={max} />
+          </>}
+        </Link>
+        {actions && <div className={s.acts}>{actions(p)}</div>}
+      </li>;
+    })}
+  </ol>;
+}
+
+function percent(n: number, total: number) {
+  const rounded = Math.round(100 * n / total);
+  return rounded === 0 && n > 0 ? "<1%" : `${rounded}%`;
+}
+
+function Meter({ value, max }: { value: number; max: number }) {
+  return <span aria-hidden="true" className={s.meter}>
+    <b style={{ width: max ? Math.min(100, 100 * value / max) + "%" : 0 }} />
+  </span>;
+}
+
+const labels: Record<string, string> = {
+  hidden: "Source hidden", discord: "Discord", facebook: "Facebook and Messenger",
+  youtube: "YouTube", search: "Search", x: "X", threads: "Threads", other: "Other", unknown: "Unknown",
+  desktop: "Computer", computer: "Computer", mobile: "Phone", phone: "Phone", tablet: "Tablet",
+};
+const regions = new Intl.DisplayNames("en", { type: "region" });
+function country(key: string) {
+  if (key === "other") return "Other countries";
+  return /^[a-z]{2}$/i.test(key) ? regions.of(key.toUpperCase()) ?? key : "Unknown";
+}
+
+function Breakdown({ title, rows, total, countries = false }: {
+  title: string; rows: Share[]; total: number; countries?: boolean;
+}) {
+  const items = rows.filter(r => r.views > 0).sort((a, b) => b.views - a.views);
+  if (!items.length || !total) return <Empty />;
+  const name = (key: string) => countries ? country(key) : labels[key] ?? key;
+  return <>
+    <div className={s.bars}>{items.map(({ key, views }) =>
+      <div key={key}>
+        <span>{name(key)}</span>
+        <span><b>{format(views)}</b> <span className={s.mut}>{percent(views, total)}</span></span>
+        <Meter value={views} max={total} />
+      </div>)}</div>
+    <details>
+      <summary>Show as a table</summary>
+      <table aria-label={title}>
+        <thead><tr><th>{countries ? "Country" : "Source"}</th><th>Views</th><th>Share</th></tr></thead>
+        <tbody>{items.map(({ key, views }) => <tr key={key}>
+          <th scope="row">{name(key)}</th><td>{format(views)}</td><td>{percent(views, total)}</td>
+        </tr>)}</tbody>
+      </table>
+    </details>
+  </>;
+}
+
+export function Audience({ report, post = false }: {
+  report: Pick<Report, "sources" | "countries" | "devices" | "totals">; post?: boolean;
+}) {
+  const { sources, countries, devices, totals: { views } } = report;
+  const from = post ? "Where they came from" : "Where they come from";
+  const who = post ? "Who read it" : "Who is reading";
+  const computer = devices.find(d => ["desktop", "computer"].includes(d.key))?.views ?? 0;
+  const phone = devices.find(d => ["mobile", "phone"].includes(d.key))?.views ?? 0;
+  return <div className={s.two}>
+    <section className={s.card}>
+      <div className={s.row}><h2>{from}</h2></div>
+      <Breakdown title={from} rows={sources} total={views} />
+    </section>
+    <section className={s.card}>
+      <div className={s.row}><h2>{who}</h2></div>
+      <Breakdown title={who} rows={countries} total={views} countries />
+      {views > 0 && devices.length > 0 && <p className={s.devices}>
+        {computer + phone === views
+          ? post ? `${format(computer)} on a computer, ${format(phone)} on a phone.`
+            : <><b>{percent(computer, views)} of views</b> come from a computer, {percent(phone, views)} from a phone.</>
+          : devices.map(d => `${labels[d.key] ?? d.key} · ${format(d.views)}`).join(", ")}
+      </p>}
+    </section>
+  </div>;
+}
