@@ -11,7 +11,7 @@ Next.js 16 (App Router) · Supabase (Auth + Postgres + Storage) · Tiptap.
    - `anon` `public` key → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
    - `service_role` key → `SUPABASE_SERVICE_ROLE_KEY` (server-only, keep secret)
 3. Copy `.env.example` to `.env.local` and fill those three, plus
-   `NEXT_PUBLIC_SITE_URL=http://localhost:3000` for local dev.
+   `NEXT_PUBLIC_SITE_URL=http://localhost:3001` for local dev.
 
 ## 2. Apply the database schema
 
@@ -30,8 +30,8 @@ In Supabase → Authentication:
 - **Sign In / Providers → Email**: turn **OFF** "Allow new users to sign up"
   (authoring is invite-only; the only way in is an admin invite).
 - **URL Configuration**:
-  - Site URL: `http://localhost:3000` (dev) — later `https://labs.tradingrepublic.io`.
-  - Redirect URLs: add `http://localhost:3000/auth/confirm` (and the prod
+  - Site URL: `http://localhost:3001` (dev) — later `https://labs.tradingrepublic.io`.
+  - Redirect URLs: add `http://localhost:3001/auth/confirm` (and the prod
     equivalent once deployed).
 
 ## 4. Bootstrap the first admin (one-time)
@@ -40,14 +40,44 @@ There's no admin yet to invite the first admin, so promote yourself once:
 
 1. Invite/create your own user (Authentication → Users → Add user, or send
    yourself an invite), set a password, sign in once so the profile row exists.
-2. In the SQL editor:
+2. Copy the verified account UUID from Authentication. In the project owner's
+   SQL editor, replace the UUID placeholder and run the whole transaction once.
+   The editor normally has no request claims. The transaction-local claim lets
+   the existing prevent_role_change trigger recognize this privileged operation.
+   Confirm exactly one row is returned. Leave the trigger enabled.
 
    ```sql
+   begin;
+   select set_config('request.jwt.claims', '{"role":"service_role"}', true);
    update public.profiles set role = 'admin'
-   where id = (select id from auth.users where email = 'you@tradingrepublic.io');
+   where id = '<verified-account-uuid>'::uuid
+     and not exists (select 1 from public.profiles where role = 'admin')
+   returning id, role;
+   commit;
    ```
 
-After this you can invite other authors from `/admin/authors`.
+After this use the existing admin's Authors screen for invitations and promotions.
+
+### Optional Discord access
+
+After release approval, apply `supabase/migrations/0004_discord.sql` after the
+earlier migrations. Keep Supabase signups closed. Leave its Discord provider off.
+Register the exact site origin plus `/auth/discord/callback` in the Discord app.
+Set server-only `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET` in Vercel.
+Ensure `NEXT_PUBLIC_SITE_URL` matches the site origin. The login requests only
+`identify` and `guilds.members.read`. The rate limit uses Vercel's forwarded
+client address. Outside Vercel configure a trusted proxy to overwrite that
+header or all requests share the fallback bucket.
+
+Existing team members sign in by password once and choose Connect Discord
+under Account. Invitees save a password before linking. Team sessions last
+eight hours and check current roles on each request. Readers get 30 minutes
+and must sign in again to refresh membership. No provider credentials persist.
+Disconnecting or deleting an account cascades to its Discord sessions.
+
+To roll back, restore the previous application first. Back up the private
+links securely if needed. Running `supabase/rollback/0004_discord.sql` removes
+all links, Discord sessions and counters. Password accounts and posts remain.
 
 ## 5. Run it
 
@@ -55,7 +85,7 @@ After this you can invite other authors from `/admin/authors`.
 npm run dev
 ```
 
-Open http://localhost:3000. Sign in at `/login`; author tools live at
+Open http://localhost:3001. Sign in at `/login`; author tools live at
 `/dashboard`, admin at `/admin`.
 
 ## 6. Deploy to Vercel (labs.tradingrepublic.io)

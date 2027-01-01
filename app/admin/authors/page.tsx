@@ -1,4 +1,4 @@
-import { requireAdmin } from "@/lib/auth";
+import { requireAdmin, teamIdentity } from "@/lib/auth";
 import { createAdminClient } from "@/utils/supabase/admin";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -10,6 +10,8 @@ export const metadata = { title: "Authors" };
 
 export default async function AuthorsPage() {
   const me = await requireAdmin();
+
+  const confirmPassword = !PREVIEW && Boolean((await teamIdentity())?.discord);
 
   let rows: {
     id: string;
@@ -49,7 +51,7 @@ export default async function AuthorsPage() {
       </h1>
 
       <Card className="mb-8 p-5">
-        <InviteForm />
+        <InviteForm confirmPassword={confirmPassword} />
         <p className="mt-2 text-xs text-muted-foreground">
           Generates a secure invite link and copies it to your clipboard, share
           it with the author however you like. They set a password and join as
@@ -61,7 +63,7 @@ export default async function AuthorsPage() {
         {rows.map((row) => (
           <li
             key={row.id}
-            className="flex items-center justify-between gap-4 px-4 py-3"
+            className="flex flex-wrap items-center justify-between gap-4 px-4 py-3"
           >
             <div className="min-w-0">
               <p className="truncate font-medium">
@@ -72,7 +74,7 @@ export default async function AuthorsPage() {
                 {!row.lastSignIn && " · invite pending"}
               </p>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <Badge
                 variant={row.role === "admin" ? "default" : "secondary"}
                 className="capitalize"
@@ -80,6 +82,7 @@ export default async function AuthorsPage() {
                 {row.role}
               </Badge>
               <AuthorActions
+                confirmPassword={confirmPassword}
                 userId={row.id}
                 role={row.role}
                 isSelf={row.id === me.id}

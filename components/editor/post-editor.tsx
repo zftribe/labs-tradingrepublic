@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEditor, EditorContent, type Editor } from "@tiptap/react";
 import { toast } from "sonner";
 import { ExternalLink, Loader2, Trash2 } from "lucide-react";
-import { createClient } from "@/utils/supabase/client";
+import { uploadImage } from "@/lib/upload-image";
 import { getExtensions } from "@/lib/tiptap/extensions";
 import { cleanTiptapDoc } from "@/lib/tiptap/clean";
 import {
@@ -28,12 +28,10 @@ type SaveState = "idle" | "saving" | "saved";
 
 export function PostEditor({
   post,
-  authorId,
   initialTags,
   preview = false,
 }: {
   post: Post;
-  authorId: string;
   initialTags: string[];
   preview?: boolean;
 }) {
@@ -142,15 +140,7 @@ export function PostEditor({
     if (preview) {
       throw new Error("preview");
     }
-    const supabase = createClient();
-    const ext = (file.name.split(".").pop() ?? "png").toLowerCase();
-    const path = `${authorId}/${post.id}/${crypto.randomUUID()}.${ext}`;
-    const { error } = await supabase.storage
-      .from("post-media")
-      .upload(path, file, { cacheControl: "3600", upsert: false });
-    if (error) throw error;
-    return supabase.storage.from("post-media").getPublicUrl(path).data
-      .publicUrl;
+    return uploadImage(file, post.id);
   }
 
   // Upload a File and insert it at the cursor — shared by the toolbar button,

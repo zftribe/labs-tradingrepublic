@@ -2,12 +2,35 @@
 
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/utils/supabase/admin";
-import { requireAdmin } from "@/lib/auth";
+import { createClient as createAuthClient } from "@supabase/supabase-js";
+import { take } from "@/lib/discord";
+import { requireAdmin, teamIdentity } from "@/lib/auth";
 
 const siteUrl =
   process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
 
 export type ActionResult = { ok: boolean; message: string };
+
+const denied = { ok: false, message: "Confirm your current Labs password and try again." };
+
+async function confirmedAdmin(password?: string) {
+  const me = await requireAdmin();
+  const identity = await teamIdentity();
+  if (!identity || identity.id !== me.id) return null;
+  if (!identity.discord) return me;
+  if (typeof password !== "string" || !password || !await take("confirm:" + me.id, 10)) return null;
+
+  const { data: { user } } = await createAdminClient().auth.admin.getUserById(me.id);
+  if (!user?.email) return null;
+  // Isolated client. Never replace the browser session or the service client's JWT.
+  const auth = createAuthClient(process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    { auth: { persistSession: false, autoRefreshToken: false } }).auth;
+  const { data, error } = await auth.signInWithPassword({ email: user.email, password });
+  if (error || !data.session) return null;
+  await auth.signOut({ scope: "local" });
+  return data.user?.id === me.id ? me : null;
+}
 
 // Invites are issued as a copy-able link built on Supabase's server-verified
 // token_hash flow (/auth/confirm). We don't send the invite via Supabase's
@@ -16,8 +39,9 @@ export type ActionResult = { ok: boolean; message: string };
 // is configured (see supabase/email-templates/).
 export async function createInviteLink(
   email: string,
+  password?: string,
 ): Promise<ActionResult & { link?: string }> {
-  await requireAdmin();
+  if (!await confirmedAdmin(password)) return denied;
   const clean = email.trim();
   if (!clean) return { ok: false, message: "Enter an email address." };
 
@@ -53,8 +77,10 @@ export async function createInviteLink(
 export async function setUserRole(
   userId: string,
   role: "admin" | "author",
+  password?: string,
 ): Promise<ActionResult> {
-  const me = await requireAdmin();
+  const me = await confirmedAdmin(password);
+  if (!me) return denied;
   if (role !== "admin" && role !== "author") {
     return { ok: false, message: "Invalid role." };
   }
@@ -77,8 +103,9 @@ export async function setUserRole(
   };
 }
 
-export async function deleteUser(userId: string): Promise<ActionResult> {
-  const me = await requireAdmin();
+export async function deleteUser(userId: string, password?: string): Promise<ActionResult> {
+  const me = await confirmedAdmin(password);
+  if (!me) return denied;
   if (userId === me.id) {
     return { ok: false, message: "You can't delete your own account." };
   }

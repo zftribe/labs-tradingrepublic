@@ -38,7 +38,9 @@ export async function updateSession(request: NextRequest) {
   const isProtected =
     path.startsWith("/dashboard") || path.startsWith("/admin");
 
-  if (!user && isProtected) {
+  // Cookie presence only defers to the server guards, never grants access.
+  const session = process.env.NODE_ENV === "production" ? "__Host-labs-session" : "labs-session";
+  if (!user && isProtected && !request.cookies.has(session)) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.searchParams.set("next", path);

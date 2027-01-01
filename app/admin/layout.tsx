@@ -9,7 +9,7 @@ export default async function AdminLayout({
   const profile = await requireAdmin();
   return (
     <div className="flex min-h-screen flex-col">
-      <DashboardHeader profile={profile} />
+      <DashboardHeader profile={profile} adminView />
       <div className="flex-1">{children}</div>
     </div>
   );

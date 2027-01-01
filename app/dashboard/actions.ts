@@ -2,9 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { createClient } from "@/utils/supabase/server";
 import { createAdminClient } from "@/utils/supabase/admin";
-import { requireUser } from "@/lib/auth";
+import { requireUser, teamClient } from "@/lib/auth";
 import { slugify } from "@/lib/slug";
 import { renderPostHtml } from "@/lib/sanitize";
 import { PREVIEW } from "@/lib/preview";
@@ -13,9 +12,8 @@ import type { Json } from "@/lib/database.types";
 // Slug uniqueness is global (posts.slug has a UNIQUE constraint), but a normal
 // RLS-scoped client can't see other authors' drafts, so two authors would both
 // land on "untitled" and the second write would fail the constraint. Check
-// existence with the service-role client so we compare against every slug; the
-// actual insert/update stays on the caller's RLS-scoped client, so write
-// authorization is unchanged.
+// existence with the service-role client so we compare against every slug; edits
+// are separately authorized by editablePost.
 async function uniqueSlug(base: string, excludeId?: string): Promise<string> {
   const admin = createAdminClient();
   const root = slugify(base);
@@ -35,7 +33,7 @@ export async function createDraft() {
     redirect("/dashboard/posts/new/edit");
   }
   const profile = await requireUser();
-  const supabase = await createClient();
+  const supabase = await teamClient();
   // A fresh draft only needs a globally-unique placeholder slug; it gets
   // re-derived from the title on first save. A random suffix is collision-proof
   // without the extra round-trips of a uniqueSlug lookup (which matters because
@@ -54,6 +52,18 @@ export async function createDraft() {
   redirect(`/dashboard/posts/${data.id}/edit`);
 }
 
+// Admin moderation can open another author's post from /admin/posts.
+// Check ownership before every operation, including writes to post_tags.
+async function editablePost(id: string) {
+  const profile = await requireUser();
+  const db = await teamClient();
+  const { data } = await db.from("posts").select("author_id").eq("id", id).single();
+  if (!data || (data.author_id !== profile.id && profile.role !== "admin")) {
+    throw new Error("Post not found");
+  }
+  return db;
+}
+
 export async function savePost(
   id: string,
   input: {
@@ -63,8 +73,7 @@ export async function savePost(
     content_json: Json;
   },
 ) {
-  await requireUser();
-  const supabase = await createClient();
+  const supabase = await editablePost(id);
 
   // Keep the slug in sync with the title while still a draft; freeze it once
   // published so shared links never break.
@@ -95,8 +104,7 @@ export async function savePost(
 }
 
 export async function setPostTags(postId: string, tagNames: string[]) {
-  await requireUser();
-  const supabase = await createClient();
+  const supabase = await editablePost(postId);
 
   const names = Array.from(
     new Set(tagNames.map((t) => t.trim()).filter(Boolean)),
@@ -131,8 +139,7 @@ export async function setPostTags(postId: string, tagNames: string[]) {
 }
 
 export async function publishPost(id: string) {
-  await requireUser();
-  const supabase = await createClient();
+  const supabase = await editablePost(id);
 
   const { data: post, error: fetchErr } = await supabase
     .from("posts")
@@ -159,8 +166,7 @@ export async function publishPost(id: string) {
 }
 
 export async function unpublishPost(id: string) {
-  await requireUser();
-  const supabase = await createClient();
+  const supabase = await editablePost(id);
 
   const { data: post } = await supabase
     .from("posts")
@@ -180,8 +186,7 @@ export async function unpublishPost(id: string) {
 }
 
 export async function deletePost(id: string) {
-  await requireUser();
-  const supabase = await createClient();
+  const supabase = await editablePost(id);
 
   const { data: post } = await supabase
     .from("posts")
@@ -196,4 +201,18 @@ export async function deletePost(id: string) {
   if (post?.status === "published") revalidatePath(`/posts/${post.slug}`);
   revalidatePath("/dashboard");
   redirect("/dashboard");
+}
+
+export async function prepareImage(extension: string, postId?: string) {
+  if (PREVIEW) throw new Error("Uploads disabled");
+  const profile = await requireUser();
+  if (!/^(png|jpe?g|gif|webp)$/i.test(extension)) throw new Error("Unsupported image");
+  if (postId) {
+    if (!/^[a-f0-9-]{36}$/i.test(postId)) throw new Error("Invalid post");
+    await editablePost(postId);
+  }
+  const path = profile.id + "/" + (postId ? postId + "/" : "avatar-") + crypto.randomUUID() + "." + extension;
+  const { data, error } = await createAdminClient().storage.from("post-media").createSignedUploadUrl(path);
+  if (error || !data) throw new Error("Upload unavailable");
+  return { path, token: data.token };
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { finishPasswordLogin } from "./actions";
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
@@ -32,6 +33,7 @@ export function LoginForm() {
       toast.error(error.message);
       return;
     }
+    await finishPasswordLogin();
     router.push(next);
     router.refresh();
   }

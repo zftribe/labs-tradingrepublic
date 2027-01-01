@@ -15,6 +15,16 @@ export type PostStatus = "draft" | "published";
 export interface Database {
   public: {
     Tables: {
+      discord_links: {
+        Row: { id: string; profile_id: string; discord_id: string };
+        Insert: { profile_id: string; discord_id: string };
+        Update: never; Relationships: [];
+      };
+      discord_sessions: {
+        Row: { digest: string; link_id: string | null; expires_at: string };
+        Insert: { digest: string; link_id: string | null; expires_at: string };
+        Update: never; Relationships: [];
+      };
       draft_import_config: {
         Row: { singleton: boolean; verifier_sha256: string; author_id: string; bound_job: string|null; bound_id: string|null };
         Insert: never; Update: never; Relationships: [];
@@ -109,6 +119,7 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      discord_take: { Args: { p_bucket: string; p_limit: number }; Returns: boolean };
       save_imported_draft: { Args: { p_id: string; p_author: string; p_digest: string; p_title: string; p_slug: string; p_excerpt: string; p_cover: string; p_doc: Json; p_tags: string[]; p_bound: boolean }; Returns: string };
       is_admin: { Args: Record<string, never>; Returns: boolean };
     };

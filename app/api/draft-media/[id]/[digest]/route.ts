@@ -1,3 +1,4 @@
+import { getSessionProfile, teamIdentity } from "@/lib/auth";
 import { createClient } from "@/utils/supabase/server";
 import { createAdminClient } from "@/utils/supabase/admin";
 import { BUCKET, referencesMedia, SHA, UUID } from "@/lib/draft-import";
@@ -9,10 +10,16 @@ export async function GET(_request: Request, context: {params: Promise<{id:strin
   const {id,digest} = await context.params;
   const missing = () => new Response(null,{status:404,headers:{"Cache-Control":"private, no-store"}});
   if (!UUID.test(id) || !SHA.test(digest)) return missing();
-  // RLS decides which callers may see the post. Only then read the private
+  // Mirror post RLS for Discord. Only then read the private
   // storage object, and only when that exact URL is referenced by the post.
   const db = await createClient();
-  const {data: post,error} = await db.from("posts").select("cover_image_url,content_json").eq("id",id).maybeSingle();
+  const identity = await teamIdentity();
+  const query = (identity?.discord ? createAdminClient() : db).from("posts")
+    .select("cover_image_url,content_json,author_id,status").eq("id", id);
+  const { data: post, error } = await query.maybeSingle();
+  if (identity?.discord && post && post.status !== "published" && post.author_id !== identity.id) {
+    if ((await getSessionProfile())?.role !== "admin") return missing();
+  }
   if (error || !post || !referencesMedia(post.cover_image_url,post.content_json,"/api/draft-media/"+id+"/"+digest)) return missing();
   const {data} = await createAdminClient().storage.from(BUCKET).download(id+"/"+digest);
   if (!data || !["image/png","image/gif"].includes(data.type)) return missing();

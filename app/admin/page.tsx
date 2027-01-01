@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/lib/auth";
 import Link from "next/link";
 import { Users, FileText } from "lucide-react";
 import { createAdminClient } from "@/utils/supabase/admin";
@@ -7,6 +8,7 @@ import { PREVIEW, previewPosts, previewAuthors } from "@/lib/preview";
 export const metadata = { title: "Admin" };
 
 export default async function AdminHome() {
+  await requireAdmin();
   let postCount: number | null;
   let userCount: number;
 

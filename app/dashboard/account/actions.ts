@@ -1,8 +1,10 @@
 "use server";
 
+import { redirect } from "next/navigation";
+import { createAdminClient } from "@/utils/supabase/admin";
+import { clearDiscord } from "@/lib/discord";
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/utils/supabase/server";
-import { requireUser } from "@/lib/auth";
+import { requireUser, teamClient, teamIdentity } from "@/lib/auth";
 
 export type ProfileResult = { ok: boolean; message: string };
 
@@ -16,9 +18,8 @@ export async function updateProfile(input: {
   const name = input.display_name.trim();
   if (!name) return { ok: false, message: "Display name can't be empty." };
 
-  const supabase = await createClient();
-  // RLS allows a user to update their own profile (role changes are blocked by
-  // a trigger), so this only ever touches the caller's row.
+  const supabase = await teamClient();
+  // Explicit field allowlist and owner filter also apply to Discord sessions.
   const { error } = await supabase
     .from("profiles")
     .update({
@@ -33,4 +34,15 @@ export async function updateProfile(input: {
   revalidatePath("/dashboard/account");
   revalidatePath(`/authors/${profile.id}`);
   return { ok: true, message: "Profile saved." };
+}
+
+export async function disconnectDiscord() {
+  const profile = await requireUser();
+  const identity = await teamIdentity();
+  if (!identity || identity.id !== profile.id) redirect("/login");
+  const { error } = await createAdminClient().from("discord_links")
+    .delete().eq("profile_id", profile.id);
+  if (error) redirect("/dashboard/account?discord=failed");
+  await clearDiscord();
+  redirect(identity.discord ? "/login" : "/dashboard/account");
 }

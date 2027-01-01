@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/lib/auth";
 import Link from "next/link";
 import { createAdminClient } from "@/utils/supabase/admin";
 import { adminUnpublishPost } from "../actions";
@@ -8,6 +9,7 @@ import { PREVIEW, previewPosts, previewProfile } from "@/lib/preview";
 export const metadata = { title: "All posts" };
 
 export default async function AdminPostsPage() {
+  await requireAdmin();
   let posts;
   const nameById = new Map<string, string | null>();
 
@@ -72,7 +74,7 @@ export default async function AdminPostsPage() {
                   </form>
                 )}
                 <Button asChild variant="ghost" size="sm">
-                  <Link href={`/dashboard/posts/${p.id}/edit`}>Edit</Link>
+                  <Link href={`/admin/posts/${p.id}/edit`}>Edit</Link>
                 </Button>
               </div>
             </li>

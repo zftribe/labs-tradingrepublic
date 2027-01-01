@@ -1,6 +1,5 @@
 import Link from "next/link";
-import { requireUser } from "@/lib/auth";
-import { createClient } from "@/utils/supabase/server";
+import { requireUser, teamClient } from "@/lib/auth";
 import { createDraft } from "./actions";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +13,7 @@ export default async function DashboardPage() {
   if (PREVIEW) {
     posts = previewPosts;
   } else {
-    const supabase = await createClient();
+    const supabase = await teamClient();
     const { data } = await supabase
       .from("posts")
       .select("id, title, slug, status, updated_at")

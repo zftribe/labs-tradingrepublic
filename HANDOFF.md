@@ -1,5 +1,13 @@
 # TR Labs handoff
 
+2027-01-01 | Codex | codex/labs-discord-signin | HQ #286 | PREPARED, local commit only
+
+One Discord login in app/auth/discord and lib/discord.ts. Private link/session tables, counters and undo in supabase/migrations/0004_discord.sql and supabase/rollback/0004_discord.sql. Team access uses a server-checked opaque cookie. Reader sessions have no profile. Password login remains available. Account and invite flows link existing accounts. Admin people actions verify a fresh password for Discord sessions. Dashboard posts and editor are owner-only with a separate admin editing route. Discord editor, media and profile operations check access server-side because Discord never issues a Supabase user JWT. SETUP.md covers bootstrap, settings and rollback.
+
+Node 24.22.1 passed TypeScript, ESLint, git diff --check, 11 tests in scripts/discord.test.mjs and the in-memory migration/access/undo test in scripts/discord-db.test.mjs using an existing external PGlite via TR_LABS_TEST_PGLITE. Eight independent guard removals caused test failures. Existing import tests passed one and skipped two fixture-dependent cases. No dependency changes. No workflow at this base to verify CI Node.
+
+Ops still needs Node 20, npm run build, browser captures at 360/820/1280 and isolated end-to-end password, Discord, invitation, upload and sign-out checks. No live configuration or database changes, push, PR or deploy. Review, security, release and owner approval remain open.
+
 2026-12-05 · Codex · codex/trlabs-blog-look-g · HQ #245 Cover magazine home · BUILT, VERIFICATION BLOCKED
 
 Scope: home only, using the existing published posts and covers. Base cc7470e29d8c9173d429ababee04ea8daba78c3d. No production changes. Git helper fetch and switch succeeded. Article pages, auth, referrals and content remain outside this job.
