@@ -149,6 +149,7 @@ export default async function PostPage({
         className="prose-tr"
         dangerouslySetInnerHTML={{ __html: post.content_html ?? "" }}
       />
+      <span aria-hidden="true" className="block" data-article-end={post.slug} />
 
       {tags && tags.length > 0 && (
         <div className="mt-12 flex flex-wrap gap-2 border-t border-border pt-6">

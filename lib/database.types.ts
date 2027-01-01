@@ -119,6 +119,13 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      stats_write: { Args: { p_event: Json }; Returns: string | null };
+      stats_report: {
+        Args: { p_caller: string; p_range: string; p_scope: "site" | "mine" | "post"; p_post?: string };
+        Returns: Json;
+      };
+      stats_authors: { Args: { p_caller: string }; Returns: Json };
+      stats_cleanup: { Args: Record<string, never>; Returns: undefined };
       discord_take: { Args: { p_bucket: string; p_limit: number }; Returns: boolean };
       save_imported_draft: { Args: { p_id: string; p_author: string; p_digest: string; p_title: string; p_slug: string; p_excerpt: string; p_cover: string; p_doc: Json; p_tags: string[]; p_bound: boolean }; Returns: string };
       is_admin: { Args: Record<string, never>; Returns: boolean };

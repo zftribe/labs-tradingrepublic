@@ -1,0 +1,219 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as crypto from "node:crypto";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
+
+const origin = "https://example.test";
+const post = { path: "/posts/story", from: "discord", host: "www.facebook.com" };
+const id = crypto.randomUUID();
+
+// Exercise POST and the production rules together, replacing only the session,
+// database, environment and clock. A rejected request must never reach a write.
+function compile(path) {
+  return ts.transpileModule(readFileSync(path, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+}
+const rules = compile("lib/stats/rules.ts");
+const route = compile("app/api/view/route.ts");
+
+function fixture(team = null) {
+  const writes = [];
+  let time = Date.UTC(2025, 0, 1);
+  const imports = {
+    "node:crypto": crypto, "server-only": {},
+    "@/lib/auth": { teamIdentity: async () => team },
+    "@/lib/stats/store": { recordEvent: async event => {
+      writes.push(structuredClone(event));
+      return event.kind === "end" ? "counted" : id;
+    } },
+  };
+  function load(code) {
+    const exports = {};
+    runInNewContext(code, {
+      exports, URL, Request, Response, Buffer, TextDecoder, TextEncoder,
+      Date: class extends Date { static now() { return time; } },
+      process: { env: { SUPABASE_SERVICE_ROLE_KEY: crypto.randomUUID() } },
+      require(name) {
+        assert.ok(name in imports, name);
+        return imports[name];
+      },
+    });
+    return exports;
+  }
+  imports["@/lib/stats/rules"] = load(rules);
+  const { POST } = load(route);
+  function send(body = post, headers = {}) {
+    return POST(new Request(origin + "/api/view", {
+      method: "POST", body: JSON.stringify(body),
+      headers: {
+        origin, "content-type": "application/json", "user-agent": "Mozilla/5.0 (X11; Linux x86_64)",
+        "x-vercel-ip-country": "PH", "x-vercel-forwarded-for": "192.0.2.1",
+        ...headers,
+      },
+    }));
+  }
+  return { send, writes, advance: ms => { time += ms; } };
+}
+
+test("forged country, author, title and visitor never enter the write", async () => {
+  const { send, writes } = fixture();
+  const forged = { country: "US", author: "fake", authorId: crypto.randomUUID(), title: "forged", visitor: "a".repeat(64) };
+  const res = await send({ ...post, ...forged });
+  assert.equal(res.status, 200);
+  const visitor = writes[0].visitor;
+  assert.match(visitor, /^[a-f0-9]{64}$/);
+  assert.notEqual(visitor, forged.visitor);
+  assert.deepEqual(writes, [{ kind: "post", slug: "story", source: "discord", device: "computer", country: "PH", visitor }]);
+  await send();
+  assert.equal(writes[1].visitor, visitor);
+});
+
+for (const [reason, headers] of Object.entries({
+  bot: { "user-agent": "Googlebot/2.1" },
+  automated: { "user-agent": "Mozilla/5.0 HeadlessChrome/123" },
+  prefetch: { purpose: "prefetch" },
+  origin: { origin: "https://example.test.invalid" },
+  "past team session": { cookie: "other=1; labs_skip=1" },
+})) {
+  test("ignore " + reason, async () => {
+    const { send, writes } = fixture();
+    await send(post, headers);
+    assert.deepEqual(writes, []);
+  });
+}
+
+test("team sessions write only the persistent exclusion cookie", async () => {
+  const { send, writes } = fixture({ id: crypto.randomUUID(), discord: true });
+  const response = await send();
+  assert.deepEqual(writes, []);
+  const cookie = response.headers.get("set-cookie");
+  assert.match(cookie, /^labs_skip=1;/);
+  assert.match(cookie, /Max-Age=[1-9]/i);
+  assert.match(cookie, /HttpOnly/i);
+  assert.match(cookie, /Secure/i);
+});
+
+test("valid JSON above the byte limit without a Content-Length is rejected", async () => {
+  const { send, writes } = fixture();
+  await send({ ...post, padding: "a".repeat(1024) });
+  assert.deepEqual(writes, []);
+});
+
+test("internal pages and unrecognized paths are excluded", async () => {
+  const { send, writes } = fixture();
+  for (const path of ["/admin", "/dashboard", "/missing", "/posts/story/edit", "//other.test/"]) {
+    await send({ ...post, path });
+  }
+  assert.deepEqual(writes, []);
+});
+
+test("invalid tags fall back to host groups without storing queries or URLs", async () => {
+  const { send, writes } = fixture();
+  for (const [host, source] of [["www.facebook.com", "facebook"], ["google.com", "search"],
+    ["facebook.com.invalid", "other"], ["", "hidden"]]) {
+    await send({ path: "/search", from: "arbitrary", host, q: "private words" });
+    const event = writes.at(-1);
+    assert.equal(event.source, source);
+    assert.equal(event.kind, "search");
+    assert.equal(event.slug, "");
+    assert.doesNotMatch(JSON.stringify(event), /private words|arbitrary|\.com/);
+  }
+});
+
+test("only an intact view code inside its reading window reaches end processing", async () => {
+  const { send, writes, advance } = fixture();
+  const { code } = await (await send()).json();
+  assert.ok(code);
+  await send({ code });
+  assert.equal(writes.length, 1, "too soon");
+  advance(6000);
+  await send({ code: code.slice(0, -1) + (code.endsWith("a") ? "b" : "a") });
+  assert.equal(writes.length, 1, "forged");
+  await send({ code });
+  assert.deepEqual(writes[1], { kind: "end", id, visitor: writes[0].visitor });
+  advance(7200000);
+  await send({ code });
+  assert.equal(writes.length, 2, "expired");
+});
+
+// Drive the actual effect with explicit lifecycle events. No DOM rendering,
+// browser, real network requests, or wall-clock sleeps.
+test("visibility, client navigation and short-post reading", async () => {
+  const document = Object.assign(new EventTarget(), {
+    visibilityState: "hidden", prerendering: false,
+    querySelectorAll: () => [{ getAttribute: () => marker }],
+  });
+  const requests = [], timers = new Map(), landed = { current: false };
+  let path = post.path, marker = "story", cleanup, intersect;
+  const imports = {
+    react: { useRef: () => landed, useEffect: effect => { cleanup = effect(); } },
+    "next/navigation": { usePathname: () => path, useSearchParams: () => new URLSearchParams() },
+  };
+  const exports = {};
+  runInNewContext(compile("components/view-counter.tsx"), {
+    exports, require: name => imports[name], document, navigator: {}, location: { hostname: "example.test" },
+    window: {
+      setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+      clearTimeout(fn) { timers.delete(fn); },
+    },
+    MutationObserver: class { observe() {} disconnect() {} },
+    IntersectionObserver: class {
+      constructor(fn) { intersect = fn; }
+      observe() {}
+      disconnect() { intersect = undefined; }
+    },
+    async fetch(url, options) {
+      requests.push(JSON.parse(options.body));
+      return Response.json({ code: "accepted" });
+    },
+  });
+  async function fire(ms) {
+    assert.deepEqual([...timers.values()], [ms]);
+    const [fn] = timers.keys();
+    timers.delete(fn);
+    fn();
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  function visibility(state) {
+    document.visibilityState = state;
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+  exports.ViewCounter();
+  assert.equal(timers.size, 0);
+  document.prerendering = true;
+  visibility("visible");
+  assert.equal(timers.size, 0);
+  document.prerendering = false;
+  document.dispatchEvent(new Event("prerenderingchange"));
+  assert.deepEqual([...timers.values()], [1000]);
+  visibility("hidden");
+  assert.equal(timers.size, 0);
+  visibility("visible");
+  await fire(1000);
+  visibility("hidden");
+  visibility("visible");
+  assert.equal(intersect, undefined);
+  await fire(5100);
+  intersect([{ isIntersecting: false }]);
+  assert.equal(requests.length, 1);
+  intersect([{ isIntersecting: true }]);
+  assert.equal(intersect, undefined);
+  assert.deepEqual(requests[1], { code: "accepted" });
+  visibility("hidden");
+  visibility("visible");
+  assert.equal(timers.size, 0);
+  cleanup();
+  path = "/posts/next";
+  exports.ViewCounter();
+  assert.equal(timers.size, 0, "stale marker");
+  cleanup();
+  marker = "next";
+  exports.ViewCounter();
+  await fire(1000);
+  assert.deepEqual(requests.map(r => r.path), [post.path, undefined, path]);
+  cleanup();
+  assert.equal(timers.size, 0);
+});
