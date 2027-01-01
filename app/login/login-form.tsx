@@ -39,7 +39,7 @@ export function LoginForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+    <form onSubmit={handleSubmit} className="flex flex-col gap-4 [&_button]:min-h-11 [&_input]:min-h-11">
       <div className="flex flex-col gap-2">
         <Label htmlFor="email">Email</Label>
         <Input

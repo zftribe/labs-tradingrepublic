@@ -23,7 +23,7 @@ export function InviteForm({ confirmPassword }: { confirmPassword: boolean }) {
     }
     try {
       await navigator.clipboard.writeText(result.link);
-      toast.success("Invite link copied — share it with your author.");
+      toast.success("Invite link copied. Share it with your author.");
     } catch {
       window.prompt("Copy this invite link:", result.link);
     }

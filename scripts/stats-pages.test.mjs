@@ -299,3 +299,52 @@ test("real store is used outside explicit development preview", async () => {
     for (const name of methods) assert.equal(await page[name]("caller"), expected + "caller");
   }
 });
+
+test("Other comes last in both charts and tables even as the largest group", async () => {
+  const report = await sample().getReport(admin, 30, "site");
+  const rows = key => [{ key: "other", views: report.totals.views - 1 }, { key, views: 1 }];
+  const html = render(parts.Audience, { report: { ...report, sources: rows("discord"), countries: rows("SG") } });
+  for (const [first, last] of [["Discord", "Other"], ["Singapore", "Other countries"]]) {
+    for (const tag of ["span", "th"]) {
+      const end = html.indexOf(">" + last + "</" + tag + ">");
+      const start = html.indexOf(">" + first + "</" + tag + ">");
+      assert.ok(start >= 0 && start < end, first + " before " + last + " in " + tag);
+    }
+  }
+});
+
+test("My posts includes the Manila publication year and update year", async () => {
+  const page = load("app/dashboard/page.tsx", {
+    "next/link": link, "@/lib/auth": { requireUser: async () => preview.previewProfile },
+    "@/lib/preview": preview, "@/components/stats/parts": parts,
+    "@/components/stats/states": states, "./actions": { createDraft: "/example" },
+  });
+  const html = renderToStaticMarkup(await page.default());
+  assert.match(html, /Published · Jun 20, 2026/);
+  assert.match(html, /Updated Jun 20, 2026/);
+  assert.doesNotMatch(html, /[\u2013\u2014]/);
+});
+
+test("Overview preview can show a comparable prior month and the first month", async () => {
+  const store = sample();
+  assert.equal((await store.getReport(admin, 30, "site")).previous, null);
+  const withHistory = await store.getReport(admin, 30, "site", true);
+  assert.ok(withHistory.previous);
+  assert.equal(Math.round(100 * (1 - withHistory.totals.views / withHistory.previous.views)), 15);
+  const extended = await store.getReport(admin, 60, "site", true);
+  assert.ok(extended.days.every(d => !d.imported));
+  assert.equal(extended.days.slice(0, 30).reduce((n, d) => n + d.views, 0), withHistory.previous.views);
+});
+
+test("Citizen shares the login card, logo and heading with Discord first", () => {
+  const card = load("components/sign-in-card.tsx", {
+    "next/image": { default: ({ alt, src }) => React.createElement("img", { alt, src }) },
+  });
+  const page = load("app/citizen/page.tsx", {
+    "next/link": link, "@/components/sign-in-card": card,
+  });
+  const html = render(page.default, {});
+  assert.match(html, /bg-card.*alt="Trading Republic".*font-display.*font-bold.*Become a Citizen/);
+  assert.match(html, /Member research is for Citizens and Eternals/);
+  assert.match(html, /bg-\[#5865f2\].*https:\/\/discord\.gg\/[^"]+">Join Trading Republic on Discord<\/a>.*href="\/login">Back to sign in/);
+});

@@ -2,7 +2,7 @@ import "server-only";
 import * as store from "@/lib/stats/store";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import type { DayCount, PostRow, Report, Share, Totals } from "@/lib/stats/types";
+import type { DayCount, PostRow, Range, Report, Share, Totals } from "@/lib/stats/types";
 import { Empty } from "./states";
 import s from "./stats.module.css";
 
@@ -14,12 +14,20 @@ async function reports() {
 }
 
 export const getAuthors: typeof store.getAuthors = async (...args) => (await reports()).getAuthors(...args);
-export const getReport: typeof store.getReport = async (...args) => (await reports()).getReport(...args);
+export async function getReport(
+  callerId: string, range: Range, scope: "site" | "mine", previewHistory = false,
+) {
+  return (await reports()).getReport(callerId, range, scope, previewHistory);
+}
 export const getPostReport: typeof store.getPostReport = async (...args) => (await reports()).getPostReport(...args);
 
 export const format = (n: number) => n.toLocaleString("en-US");
 export const shortDate = (iso: string) => new Date(iso).toLocaleDateString("en-US", {
   timeZone: "Asia/Manila", month: "short", day: "numeric",
+});
+
+export const postDate = (iso: string) => new Date(iso).toLocaleDateString("en-US", {
+  timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric",
 });
 
 export function period(days: DayCount[]) {
@@ -98,7 +106,7 @@ export function PostList({ posts, base, all, actions }: ListProps) {
           <span>
             <span className={s.title}>{p.title || "Untitled"}</span>
             <small>{actions && (draft ? "Draft · " : "Published · ")}
-              {p.publishedAt && shortDate(p.publishedAt) + " · "}{p.authorName ?? "Deleted author"}</small>
+              {p.publishedAt && postDate(p.publishedAt) + " · "}{p.authorName ?? "Deleted author"}</small>
           </span>
           {!draft && <>
             <span className={s.count}>{format(count(p))}</span>
@@ -136,7 +144,8 @@ function country(key: string) {
 function Breakdown({ title, rows, total, countries = false }: {
   title: string; rows: Share[]; total: number; countries?: boolean;
 }) {
-  const items = rows.filter(r => r.views > 0).sort((a, b) => b.views - a.views);
+  const items = rows.filter(r => r.views > 0).sort((a, b) =>
+    Number(a.key === "other") - Number(b.key === "other") || b.views - a.views);
   if (!items.length || !total) return <Empty />;
   const name = (key: string) => countries ? country(key) : labels[key] ?? key;
   return <>

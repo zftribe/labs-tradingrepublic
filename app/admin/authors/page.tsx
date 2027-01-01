@@ -28,7 +28,7 @@ async function directory() {
   return accounts.data.users
     .map((user) => ({
       id: user.id,
-      email: user.email ?? "—",
+      email: user.email ?? "Email unavailable",
       role: byId.get(user.id)?.role ?? ("author" as const),
       displayName: byId.get(user.id)?.display_name ?? null,
       lastSignIn: user.last_sign_in_at,

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireUser, teamClient } from "@/lib/auth";
 import { PREVIEW, previewPosts } from "@/lib/preview";
-import { format, getReport, PostList, shortDate, Tile } from "@/components/stats/parts";
+import { format, getReport, PostList, postDate, Tile } from "@/components/stats/parts";
 import { Empty, Failed } from "@/components/stats/states";
 import s from "@/components/stats/stats.module.css";
 import { createDraft } from "./actions";
@@ -12,7 +12,7 @@ function Edit({ id, title, updated }: { id: string; title: string; updated?: str
   if (PREVIEW && !updated) return null;
   return (
     <>
-      {updated && <small>Updated {shortDate(updated)}</small>}
+      {updated && <small>Updated {postDate(updated)}</small>}
       <Link className={s.btn} href={`/dashboard/posts/${id}/edit`} aria-label={`Edit ${title || "Untitled"}`}>
         Edit
       </Link>

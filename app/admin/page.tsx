@@ -19,18 +19,19 @@ function change(now: number, before: number) {
 }
 
 export default async function AdminHome({ searchParams }: {
-  searchParams: Promise<{ days?: string | string[]; rank?: string | string[] }>;
+  searchParams: Promise<{ days?: string | string[]; rank?: string | string[]; history?: string }>;
 }) {
   const profile = await requireAdmin();
   const params = await searchParams;
+  const previewHistory = process.env.NODE_ENV === "development" && params.history === "prior";
   const long = params.days === "60";
   const all = params.rank === "all";
   const base = long ? "/admin?days=60" : "/admin";
   const retry = base + (all ? (long ? "&rank=all" : "?rank=all") : "");
   // Only the daily chart changes range. The tiles and audience stay at 30 days.
   const [report, extended, authors] = await Promise.all([
-    getReport(profile.id, 30, "site").catch(() => null),
-    long ? getReport(profile.id, 60, "site").catch(() => null) : null,
+    getReport(profile.id, 30, "site", previewHistory).catch(() => null),
+    long ? getReport(profile.id, 60, "site", previewHistory).catch(() => null) : null,
     getAuthors(profile.id).catch(() => null),
   ]);
   const heading = <div className={s.head}>

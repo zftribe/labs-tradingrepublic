@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { PREVIEW, previewPostById } from "@/lib/preview";
 import type { Profile } from "@/lib/database.types";
 import { CopyLinks } from "./copy-links";
-import { Audience, counted, format, getPostReport, getReport, period, ReadEnd, shortDate, Tile } from "./parts";
+import { Audience, counted, format, getPostReport, getReport, period, ReadEnd, postDate, Tile } from "./parts";
 import { Empty, Failed } from "./states";
 import s from "./stats.module.css";
 
@@ -42,7 +42,7 @@ export async function PostView({ base, profile, id, all = false }: {
           <h1>{post.title || "Untitled"}</h1>
           <p className={s.mut}>
             {published ? "Published" : "Draft"}
-            {published && post.publishedAt && ` ${shortDate(post.publishedAt)}`} by {post.authorName || "Deleted author"}.
+            {published && post.publishedAt && ` ${postDate(post.publishedAt)}`} by {post.authorName || "Deleted author"}.
             {days.length > 0 && ` Numbers for ${period(days)}.`}
           </p>
         </div>

@@ -44,7 +44,8 @@ function distribute(total: number, weights: number[]) {
   });
 }
 
-function report(rows: PostRow[], range: Range, site: boolean): Report {
+function report(rows: PostRow[], range: Range, site: boolean, history = false): Report {
+  const countingSince = history ? "2026-11-01" : "2026-11-20";
   const length = range === "all" ? 214 : range;
   const date = (index: number) => new Date(Date.UTC(2026, 11, 32 - length + index)).toISOString().slice(0, 10);
   const posts = rows.map(post => {
@@ -52,20 +53,22 @@ function report(rows: PostRow[], range: Range, site: boolean): Report {
       Math.min(post.viewsAll, post.views * 2) : post.views;
     return { ...post, views, visitors: Math.ceil(views * 0.7) };
   });
-  const views = posts.reduce((n, p) => n + p.views, site ? (range === "all" ? 900 : range * 7 + 7) : 0);
+  const recent = rows.reduce((n, p) => n + p.views, site ? 217 : 0);
+  // The second preview includes a full earlier month of site traffic.
+  const prior = history ? Math.round(recent / 0.85) : 0;
+  const views = history && range === 60 ? recent + prior : posts.reduce((n, p) => n + p.views, site ? (range === "all" ? 900 : range * 7 + 7) : 0);
   const shares = (weights: Record<string, number>): Share[] => {
     const counts = distribute(nativeViews, Object.values(weights));
     return Object.keys(weights).map((key, i) => ({ key, views: counts[i] }));
   };
   const days = Array.from({ length }, (_, i) => ({
-    day: date(i), views: 0, imported: date(i) < "2026-11-20",
+    day: date(i), views: 0, imported: date(i) < countingSince,
   }));
   const start = !site && posts.length === 1 ? posts[0].publishedAt?.slice(0, 10) : null;
   const visible = days.filter(d => !start || d.day >= start);
   // Distribute each window separately so changing the chart range never
   // changes the numbers already shown for the last 30 days.
-  const recent = rows.reduce((n, p) => n + p.views, site ? 217 : 0);
-  const sixty = rows.reduce((n, p) => n + Math.min(p.viewsAll, p.views * 2), site ? 427 : 0);
+  const sixty = history ? recent + prior : rows.reduce((n, p) => n + Math.min(p.viewsAll, p.views * 2), site ? 427 : 0);
   const windows = [
     { days: visible.slice(0, -60), total: views - sixty },
     { days: visible.slice(-60, -30), total: sixty - recent },
@@ -79,11 +82,13 @@ function report(rows: PostRow[], range: Range, site: boolean): Report {
   const nativeViews = visible.reduce((sum, d) => sum + (d.imported ? 0 : d.views), 0);
   const published = posts.filter(p => p.publishedAt);
   return {
-    countingSince: "2026-11-20", posts, postsComparable: site,
-    hasPostImports: posts.some(p => p.publishedAt && p.publishedAt < "2026-11-20"),
+    countingSince, posts, postsComparable: site,
+    hasPostImports: posts.some(p => p.publishedAt && p.publishedAt < countingSince),
     days: visible,
     totals: { views, visitors: Math.ceil(views * 0.7), readEnd: null },
-    previous: null,
+    previous: history && range === 30
+      ? { views: prior, visitors: Math.ceil(prior * 0.7), readEnd: null }
+      : null,
     newPosts: published.filter(p => p.publishedAt! >= date(0)).length,
     previousNewPosts: published.filter(p => p.publishedAt! >= date(-length) && p.publishedAt! < date(0)).length,
     sources: shares({ hidden: 78, facebook: 10, youtube: 7, search: 5 }),
@@ -92,10 +97,10 @@ function report(rows: PostRow[], range: Range, site: boolean): Report {
   };
 }
 
-export async function getReport(callerId: string, range: Range, scope: "site" | "mine"): Promise<Report> {
+export async function getReport(callerId: string, range: Range, scope: "site" | "mine", history = false): Promise<Report> {
   const caller = authorize(callerId);
   if (scope === "site" && caller.role !== "admin") throw new Error("Admin only");
-  return report(catalog().filter(p => scope === "site" || p.authorId === callerId), range, scope === "site");
+  return report(catalog().filter(p => scope === "site" || p.authorId === callerId), range, scope === "site", history && scope === "site" && range !== "all");
 }
 
 export async function getPostReport(callerId: string, postId: string, range: Range): Promise<PostReport | null> {
