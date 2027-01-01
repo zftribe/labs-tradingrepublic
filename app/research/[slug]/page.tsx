@@ -39,7 +39,7 @@ export default async function ResearchPost({ params }: Props) {
   const { slug } = await params;
   const next = `/research/${slug}`;
   const access = await researchAccess();
-  if (access === "role" || access === "server") redirect("/citizen");
+  if (access === "role" || access === "server") redirect("/research-access");
   if (access === "renew") return <RenewResearch next={next} />;
 
   const post = await teaser(slug);

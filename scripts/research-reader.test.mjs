@@ -140,12 +140,20 @@ test("listing exposes only teasers and members skip login", async () => {
 test("role and server denials do not read the article and provide recovery", async () => {
   for (const access of ["role", "server"]) {
     const { page, calls } = fixture(access);
-    await assert.rejects(read(page(article)), /Redirect \/citizen/);
+    await assert.rejects(read(page(article)), /Redirect \/research-access/);
+    await assert.rejects(read(page("app/research/page.tsx")), /Redirect \/research-access/);
     assert.equal(calls.length, 0);
-    const html = await read(page("app/citizen/page.tsx"));
+    const guidance = page("app/research-access/page.tsx");
+    assert.equal(guidance.dynamic, "force-dynamic");
+    assert.equal(guidance.metadata.robots.index, false);
+    const html = await read(guidance);
     assert.match(html, access === "role" ? /Open the TR App shop/ : /Join the Discord server/);
     assert.match(html, /Check again/);
     assert.match(html, /Use another Discord account/);
+    assert.equal(calls.length, 0);
+  }
+  for (const access of ["visitor", "member", "renew"]) {
+    await assert.rejects(read(fixture(access).page("app/research-access/page.tsx")), /Redirect \/research$/);
   }
 });
 
@@ -212,7 +220,7 @@ test("Next config disables sharing and indexing and excludes private routes from
   const { unstable_getResponseFromNextConfig } = await import("next/experimental/testing/server.js");
   const { hasLocalMatch } = await import("next/dist/shared/lib/match-local-pattern.js");
   const nextConfig = load("next.config.ts", {}).default;
-  for (const route of ["/research", "/research/member-note", "/citizen", path]) {
+  for (const route of ["/research", "/research/member-note", "/research-access", path]) {
     const response = await unstable_getResponseFromNextConfig({ url: "https://example.test" + route, nextConfig });
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow");

@@ -47,7 +47,7 @@ const nextConfig: NextConfig = {
     ];
     return [
       { source: "/:path*", headers: securityHeaders },
-      ...["/research/:path*", "/citizen", "/api/research-media/:path*"].map(
+      ...["/research/:path*", "/research-access", "/api/research-media/:path*"].map(
         source => ({ source, headers: privateHeaders }),
       ),
     ];

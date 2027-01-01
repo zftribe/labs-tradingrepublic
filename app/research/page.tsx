@@ -22,7 +22,7 @@ function DateLine({ date }: { date: string | null }) {
 
 export default async function ResearchPage() {
   const access = await researchAccess();
-  if (access === "role" || access === "server") redirect("/citizen");
+  if (access === "role" || access === "server") redirect("/research-access");
   if (access === "renew") return <RenewResearch next="/research" />;
 
   const signedIn = access === "member";

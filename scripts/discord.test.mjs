@@ -124,7 +124,7 @@ for (const [label, roles] of [
 ]) {
   test(label + " cannot create an auth user or enter the dashboard", async () => {
     const { discord, start, rows, auth, provider, cookies } = fixture(roles);
-    assert.equal(await discord.finishDiscord(start(), null), roles.length ? "/research" : "/citizen");
+    assert.equal(await discord.finishDiscord(start(), null), roles.length ? "/research" : "/research-access");
     assert.equal(rows.discord_sessions.length, roles.length);
     assert.equal(await auth.teamIdentity(), null);
     assert.equal(rows.profiles.length + rows.discord_links.length, 0);
@@ -137,7 +137,7 @@ for (const [label, roles] of [
 test("unknown Discord ID cannot use an unrelated team link", async () => {
   const { discord, start, auth, rows } = fixture([], "admin");
   rows.discord_links[0].discord_id = "1".repeat(18);
-  assert.equal(await discord.finishDiscord(start(), null), "/citizen");
+  assert.equal(await discord.finishDiscord(start(), null), "/research-access");
   assert.equal(await auth.teamIdentity(), null);
 });
 
@@ -231,13 +231,20 @@ test("server refuses another author's edits, tag changes, uploads and deletion",
 
 test("research intent checks actual roles even for linked accounts and rejects names", async () => {
   const { discord, start, user, rows } = fixture(["Citizen", "Eternals"], "admin");
-  assert.equal(await discord.finishDiscord(start("/research"), user.id), "/citizen");
+  assert.equal(await discord.finishDiscord(start("/research"), user.id), "/research-access");
   assert.equal(await discord.researchAccess(), "role");
   assert.equal(rows.discord_sessions.length, 0);
   assert.equal(rows.discord_links.length, 1);
   for (const input of ["//example.test", "/research/../admin", "/dashboard", "/research/%2f"]) {
     assert.equal(discord.researchPath(input), null);
   }
+});
+
+test("long article slugs preserve reader intent within the state cookie budget", async () => {
+  const { discord, start } = fixture(["857483565646348288"]);
+  const path = "/research/" + "a".repeat(300);
+  assert.equal(await discord.finishDiscord(start(path), null), path);
+  assert.equal(discord.researchPath(path + "b".repeat(3000)), "/research");
 });
 
 test("edited reader cookie, revoked row and expired database session fail closed", async () => {
@@ -280,7 +287,7 @@ test("after an hour renewal requests no prompt and a lost role locks the old ses
   assert.equal(location.searchParams.get("prompt"), "none");
   cookies.set(discord.stateName, result.cookies.get(discord.stateName));
   location.searchParams.set("code", crypto.randomUUID());
-  assert.equal(await discord.finishDiscord(location.searchParams, null), "/citizen");
+  assert.equal(await discord.finishDiscord(location.searchParams, null), "/research-access");
   assert.equal(await discord.researchAccess(), "role");
   assert.equal(calls.length, 6);
   assert.equal(rows.discord_sessions.length, 1);
@@ -291,7 +298,7 @@ test("missing server is distinct from provider failure and timeout", async () =>
     const { discord, start } = fixture(status);
     const result = discord.finishDiscord(start("/research"), null);
     if (status === 404) {
-      assert.equal(await result, "/citizen");
+      assert.equal(await result, "/research-access");
       assert.equal(await discord.researchAccess(), "server");
     } else {
       await assert.rejects(result);

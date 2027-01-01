@@ -115,7 +115,9 @@ export function config() {
 }
 
 export function researchPath(input: string | null) {
-  return input && /^\/research(?:\/[a-z0-9-]{1,256})?$/.test(input) ? input : null;
+  if (!input || !/^\/research(?:\/[a-z0-9-]+)?$/.test(input)) return null;
+  // Leave room in the state cookie for expiry, nonce and attributes.
+  return input.length <= 3000 ? input : "/research";
 }
 
 const api = "https://discord.com/api/v10";
@@ -178,7 +180,7 @@ export async function finishDiscord(params: URLSearchParams, account: string | n
 async function checkMembership(headers: HeadersInit, next: string) {
   async function deny(reason: "server" | "role") {
     (await cookies()).set(hintName, reason, { ...flags, maxAge: 3600 });
-    return "/citizen";
+    return "/research-access";
   }
   const member = await discord("/users/@me/guilds/605759828530561059/member", { headers });
   if (member.status === 404) return deny("server");
