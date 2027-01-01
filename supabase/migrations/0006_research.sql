@@ -3,6 +3,9 @@ begin;
 alter table public.posts add column access text not null default 'public'
   check (access in ('public', 'members'));
 
+alter policy "post_tags are public" on public.post_tags
+  using (exists (select 1 from public.posts p where p.id = post_tags.post_id));
+
 alter policy "read published or own or admin" on public.posts
   using (
     (status = 'published' and access = 'public')

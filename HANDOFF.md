@@ -1,5 +1,7 @@
 # TR Labs handoff
 
+2027-01-01 | Codex | codex/labs-release-join | HQ #286 | PREPARED locally from 4d57e7a. M2-M7 and L1/L2/L4 added to I1-I4, F1-F8 and D1. Node 24 passed 138 tests, TypeScript and ESLint. Recheck unreleased 0005 and 0006 with Ops before applying. Browser capture blocked at fork (spawn EPERM). Ops owns pictures, membership landings, Node 20 and review. No push or live changes.
+
 2027-01-01 | Codex | codex/labs-release-join | HQ #286 | PREPARED locally. Joined research and stats I1-I4, capture and editor fixes F1-F8, Discord moderation re-check and 0004 session revocation D1. Node 24 passed 133 tests, types and lint. Ops to run pictures and membership landings (spawn EPERM), Node 20 and Vercel Preview checks.
 2027-01-01 | Codex | codex/labs-stats-join | HQ #286 | PREPARED locally. Joined stats store, counter, imports, charts and sign-in fixes 1-12 and 14-15. Citizen unchanged from fa1bffac. Node 24 passed 71 tests including PGlite undo/reapply, types and lint passed. Ops to verify browser captures, timings, production sample exclusion and Node 20.
 2027-01-01 | Codex | codex/labs-discord-signin | HQ #286 | PREPARED, local commit only

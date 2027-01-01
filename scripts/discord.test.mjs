@@ -22,7 +22,7 @@ function load(file, imports, globals = {}) {
       return imports[name];
     },
     process: { env: {
-      NEXT_PUBLIC_SITE_URL: "https://example.test",
+      SUPABASE_SERVICE_ROLE_KEY: "fixture", NEXT_PUBLIC_SITE_URL: "https://example.test",
       DISCORD_CLIENT_ID: crypto.randomUUID(), DISCORD_CLIENT_SECRET: crypto.randomUUID(),
     } },
     ...globals,
@@ -84,6 +84,7 @@ function fixture(roles = [], role = null) {
     "@/utils/supabase/admin": { createAdminClient: () => db },
     "@/utils/supabase/server": { createClient: () => ({ ...db, auth: { getUser: () => ({ data: {} }) } }) },
   };
+  imports["@/lib/stats/marker"] = load("lib/stats/marker.ts", imports);
   const discord = load("lib/discord.ts", imports, {
     Date: Clock,
     fetch(url, options) {
@@ -396,8 +397,21 @@ test("reader recheck revokes old access before callback and preserves a linked t
   assert.equal(rows.discord_sessions.length, 0);
 });
 
+test("sign-out retries a failed digest once", async () => {
+  const { discord, cookies, db } = fixture();
+  cookies.set("labs-session", { value: "sample" });
+  const attempts = [];
+  db.from = () => ({ delete: () => ({ eq(field, digest) {
+    attempts.push([field, digest]);
+    if (attempts.length === 1) throw new Error("offline");
+    return {};
+  } }) });
+  await discord.clearDiscord();
+  assert.deepEqual(attempts, Array(2).fill(["digest", discord.hash("sample")]));
+});
+
 test("sign-out expires every cookie before either delete and finishes both even on failure", async () => {
-  for (const failure of ["labs-reader", "labs-session"]) {
+  for (const failure of ["labs-reader", "labs-session", "transient"]) {
     const { discord, cookies, db, imports } = fixture();
     const names = ["labs-reader", "labs-research", "labs-session", "labs-discord-state"];
     const attempts = [];
@@ -407,6 +421,7 @@ test("sign-out expires every cookie before either delete and finishes both even 
         eq(field, digest) {
           attempts.push({ table, field, digest, cleared: names.every(name =>
             cookies.get(name)?.value === "" && cookies.get(name)?.options?.maxAge === 0) });
+          if (failure === "transient") return attempts.length === 1 ? { error: {} } : {};
           if (digest !== discord.hash(failure)) return {};
           if (failure === "labs-session") throw new Error("offline");
           return { error: {} };
@@ -419,10 +434,18 @@ test("sign-out expires every cookie before either delete and finishes both even 
     }) };
     const { POST } = load("app/auth/signout/route.ts", imports);
     for (const name of names) cookies.set(name, { value: name });
-    const response = await POST(new Request("https://example.test/auth/signout", { method: "POST" }));
-    assert.equal(response.status, 503);
+    const send = headers => POST(new Request("https://example.test/auth/signout", { method: "POST", headers }));
+    for (const headers of [{}, { origin: "https://other.test" }]) {
+      assert.equal((await send(headers)).status, 403);
+      assert.equal(attempts.length, 0);
+      assert.equal(signedOut, false);
+      assert.equal(cookies.get("labs-session").value, "labs-session");
+    }
+    const response = await send({ origin: "https://example.test" });
+    assert.equal(response.status, failure === "transient" ? 303 : 503);
+    if (response.status === 503) assert.match(await response.text(), /sign-out is incomplete/i);
     assert.equal(signedOut, true);
-    assert.deepEqual(attempts, ["labs-reader", "labs-session"].map(name => ({
+    assert.deepEqual(attempts, ["labs-reader", "labs-session", failure === "transient" ? "labs-reader" : failure].map(name => ({
       table: "discord_sessions", field: "digest", digest: discord.hash(name), cleared: true,
     })));
   }
@@ -438,4 +461,28 @@ test("D1 team sessions last eight hours and Disconnect removes the link and sess
   assert.equal(rows.discord_links.length, 0);
   assert.equal(cookies.get("labs-session").options.maxAge, 0);
   await assert.rejects(auth.requireUser(), /login/);
+});
+
+test("local next paths for both sign-in destinations", () => {
+  const { safeNext } = load("lib/safe-redirect.ts", {});
+  for (const fallback of ["/dashboard", "/accept-invite"]) {
+    for (const value of ["\t", "\n", "\r", "\\", "/", "%09", "%0A", "%0d", "%5C", "%2f"]) {
+      assert.equal(safeNext("/" + value, fallback), fallback);
+    }
+    assert.equal(safeNext("/notes/../posts?q=one#two", fallback), "/posts?q=one#two");
+  }
+});
+
+test("research login excludes linked visitors without issuing a team session", async () => {
+  for (const role of ["admin", "author", null]) {
+    for (const eligible of [true, false]) {
+      const { discord, start, cookies } = fixture(eligible ? ["857483565646348288"] : [], role);
+      assert.equal(await discord.finishDiscord(start("/research"), null), eligible ? "/research" : "/citizen");
+      assert.equal(await discord.currentDiscord(), null);
+      assert.equal(await discord.researchAccess(), eligible ? "member" : "role");
+      const marker = cookies.get("labs_skip");
+      assert.equal(marker?.value, role ? crypto.createHmac("sha256", "fixture").update("labs-skip:v1").digest("hex") : undefined);
+      if (role) assert.equal(marker.options.maxAge, 34560000);
+    }
+  }
 });

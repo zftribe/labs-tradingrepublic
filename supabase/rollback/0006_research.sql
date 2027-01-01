@@ -14,6 +14,9 @@ $$;
 drop view public.research_listing;
 drop trigger posts_check_research_media on public.posts;
 drop function public.check_research_media();
+alter policy "post_tags are public" on public.post_tags
+  using (true);
+
 alter policy "read published or own or admin" on public.posts
   using (status = 'published' or author_id = auth.uid() or public.is_admin());
 alter table public.posts drop column access;

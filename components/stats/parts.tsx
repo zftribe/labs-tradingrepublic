@@ -79,11 +79,15 @@ export function ReadEnd(report: CountWindow & { totals: Totals }) {
     note={ready ? format(readEnd) + " of " + format(views) + unit + since : "Waiting for reading data"} />;
 }
 
-export function RankingRange({ base, all, hasPostImports }: { base: string; all: boolean; hasPostImports: boolean }) {
+export function importedMonth(day: string) {
+  return new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(day));
+}
+
+export function RankingRange({ base, all, firstPostImport }: { base: string; all: boolean; firstPostImport: string | null }) {
   return <div className={s.seg} role="group" aria-label="Rank posts by">
     <Link href={base} scroll={false} aria-current={!all ? "page" : undefined}>30 days</Link>
     <Link href={base + (base.includes("?") ? "&" : "?") + "rank=all"} scroll={false}
-      aria-current={all ? "page" : undefined}>{hasPostImports ? "Since June" : "All time"}</Link>
+      aria-current={all ? "page" : undefined}>{firstPostImport ? "Since " + importedMonth(firstPostImport) : "All time"}</Link>
   </div>;
 }
 

@@ -1,4 +1,5 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { skipSeconds, skipSignature } from "@/lib/stats/marker";
+import { timingSafeEqual } from "node:crypto";
 import { researchAccess } from "@/lib/discord";
 import { teamIdentity } from "@/lib/auth";
 import { countView } from "@/lib/stats/rules";
@@ -14,7 +15,7 @@ export function POST(request: Request) {
     async excludeTeam() {
       const cookies = request.headers.get("cookie") ?? "";
       // One signed flag for all team browsers. No account or visitor identifier.
-      const signature = () => createHmac("sha256", secret).update("labs-skip:v1").digest("hex");
+      const signature = () => skipSignature(secret);
       const flag = /(?:^|;\s*)labs_skip=([a-f0-9]{64})(?:;|$)/.exec(cookies);
       if (flag && timingSafeEqual(Buffer.from(flag[1]), Buffer.from(signature()))) {
         return new Response(null, { status: 204 });
@@ -25,7 +26,7 @@ export function POST(request: Request) {
       return new Response(null, {
         status: 204,
         headers: {
-          "Set-Cookie": `labs_skip=${signature()}; Max-Age=34560000; Path=/; HttpOnly; SameSite=Lax; Secure`,
+          "Set-Cookie": `labs_skip=${signature()}; Max-Age=${skipSeconds}; Path=/; HttpOnly; SameSite=Lax; Secure`,
         },
       });
     },

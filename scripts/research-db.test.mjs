@@ -79,8 +79,8 @@ test("Research migration, teaser access, media and undo", async t => {
     assert.deepEqual([row.access, row.views, row.readEnd], ["members", 1, 1]);
     for (let i = 0; i < 10; i++) await write({ ...view, kind: "home", slug: "" });
     const publicReceipt = await write({ ...view, slug: "legacy" });
-    await write({ ...view, slug: "legacy" });
-    await write({ ...view, members: true });
+    await write({ ...view, slug: "legacy", visitor: "b".repeat(64) });
+    await write({ ...view, members: true, visitor: "b".repeat(64) });
     await db.exec("update labs_stats.receipts set created_at = now() - interval '10 seconds'");
     assert.equal(await write({ ...end, id: publicReceipt }), "counted");
     await db.exec("begin; set local request.jwt.claims = '{\"role\":\"service_role\"}'; update profiles set role='admin' where id='" + other + "'");
@@ -88,11 +88,19 @@ test("Research migration, teaser access, media and undo", async t => {
     await db.exec("rollback");
     assert.deepEqual([site.data.totals.views, site.data.totals.readEnd, site.data.nativePostViews], [14, 2, 4]);
   });
+  const links = "select post_id from post_tags join tags on tags.id=tag_id where tags.slug='sample'";
+  const published = await rows("select id as post_id from posts where slug='legacy'");
+  await db.exec(`
+    insert into posts(author_id,slug,title) values ('${author}','unpublished','Unpublished');
+    insert into tags(name,slug) values ('Sample','sample');
+    insert into post_tags select posts.id,tags.id from posts cross join tags;
+  `);
   const privateRead = "select content_html,content_json from posts where slug='research'";
   for (const role of ["anon", "authenticated"]) {
     await t.test(role + " has only the teaser and public content", async () => {
       await db.exec(`set request.jwt.claim.sub = '${role === "anon" ? "" : other}'; set role ${role}`);
       try {
+        assert.deepEqual(await rows(links), published);
         assert.deepEqual(await rows(privateRead), [], role + " read members HTML or editor JSON");
         assert.deepEqual(await rows("select slug from posts"), [{ slug: "legacy" }]);
         assert.deepEqual(await rows("select * from research_listing"), [{
@@ -136,6 +144,7 @@ test("Research migration, teaser access, media and undo", async t => {
   await db.exec("set role anon");
   assert.deepEqual(await rows("select slug from posts"), [{ slug: "legacy" }]);
   assert.deepEqual(await rows("select name from storage.objects"), [{ name: "public.png" }]);
+  assert.equal((await rows(links)).length, 2);
   await db.exec("reset role");
   for (const file of ["0005_stats", "0004_discord"]) {
     await db.exec(read("supabase/rollback/" + file + ".sql"));
@@ -143,5 +152,8 @@ test("Research migration, teaser access, media and undo", async t => {
   for (const file of ["0004_discord", "0005_stats", "0006_research"]) {
     await db.exec(read("supabase/migrations/" + file + ".sql"));
   }
+  await db.exec("set role anon");
+  assert.deepEqual(await rows(links), published);
+  await db.exec("reset role; delete from posts where slug='unpublished'");
   assert.deepEqual(await rows("select access from posts"), [{ access: "public" }]);
 });

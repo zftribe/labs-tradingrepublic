@@ -94,7 +94,7 @@ test("Labs stats (set PGLITE_PATH to the local PGlite package)", { skip: !engine
     await db.exec(down);
   });
   // Replay the same DDL with a controllable wall clock for midnight and TTLs.
-  await clock("2025-01-02 15:59:58");
+  await clock("2025-01-02 15:28:58");
   await db.exec(up.replaceAll("now()", "public.test_now()"));
   await service();
 
@@ -115,7 +115,7 @@ test("Labs stats (set PGLITE_PATH to the local PGlite package)", { skip: !engine
     assert.equal(result.previous, null);
     assert.equal(result.totals.readEnd, null);
     assert.equal(result.postsComparable, false);
-    assert.equal(result.hasPostImports, false);
+    assert.equal(result.firstPostImport, null);
   });
 
   await t.test("drafts, missing targets and arbitrary search terms never count", async () => {
@@ -125,11 +125,20 @@ test("Labs stats (set PGLITE_PATH to the local PGlite package)", { skip: !engine
     assert.equal((await report()).totals.views, 9);
   });
 
-  // PGlite serializes statements on one connection. This checks the result of
-  // simultaneous submissions, not lock contention between Postgres backends.
-  const ids = await Promise.all([write(view), write(view)]);
-  await t.test("two simultaneous submissions preserve both increments and one visitor", async () => {
-    assert.ok(ids[0] && ids[1] && ids[0] !== ids[1]);
+  const first = await write(view);
+  await t.test("five reloads share one view and receipt, then a fresh view after 31 minutes", async () => {
+    assert.ok(first);
+    await clock("2025-01-02 15:57:58");
+    assert.deepEqual(await Promise.all(Array.from({ length: 5 }, () => write(view))), Array(5).fill(first));
+    assert.equal((await report()).nativePostViews, 1);
+    await db.exec("reset role");
+    assert.equal(await scalar("(select count(*)::int from labs_stats.receipts)"), 1);
+    await service();
+    await clock("2025-01-02 15:59:58");
+  });
+  const next = await write(view);
+  await t.test("a new view retains the daily visitor", async () => {
+    assert.ok(next && next !== first);
     const result = await report(author, "post", post);
     assert.equal(result.totals.views, 2);
     assert.equal(result.totals.visitors, 1);
@@ -153,17 +162,20 @@ test("Labs stats (set PGLITE_PATH to the local PGlite package)", { skip: !engine
       { id: author, name: null, role: "author", views: 2, drafts: 1, published: 1 });
   });
 
-  const end = { kind: "end", id: ids[0], visitor };
+  const end = { kind: "end", id: next, visitor };
   assert.equal(await write(end), null);
   await clock("2025-01-02 16:00:05");
   await t.test("read-end receipts are visitor-bound and consumed once", async () => {
     assert.equal(await write({ ...end, visitor: "b".repeat(64) }), null);
+    assert.equal(await write(view), next);
     assert.equal(await write(end), "counted");
+    assert.equal(await write(view), null);
     assert.equal(await write(end), null);
     assert.equal((await report(author, "post", post)).totals.readEnd, 1);
   });
 
   await t.test("Manila midnight rotates salt and visitor while preserving historical totals", async () => {
+    await clock("2025-01-02 16:31:00");
     await write(view);
     const result = await report(admin, "site", null, "60");
     assert.equal(result.days.length, 60);
@@ -192,15 +204,16 @@ test("Labs stats (set PGLITE_PATH to the local PGlite package)", { skip: !engine
     for (const [kind, slug] of [["home",""], ["search",""], ["tag","tag"], ["author",author]]) {
       assert.ok(await write({ ...view, kind, slug }));
     }
-    for (let i = 4; i < 30; i++) assert.ok(await write(view));
-    assert.equal(await write(view), null);
+    const home = { ...view, kind: "home", slug: "" };
+    for (let i = 4; i < 30; i++) assert.ok(await write(home));
+    assert.equal(await write(home), null);
     const before = await report();
     assert.equal(before.totals.views, 42);
     await db.exec("reset role; delete from posts where slug='story'");
     await service();
     assert.equal(await report(admin, "post", post), null);
     assert.equal((await report()).totals.views, 42);
-    assert.equal((await report()).nativePostViews, 29);
+    assert.equal((await report()).nativePostViews, 3);
     await clock("2025-02-28 18:01:00");
     assert.equal((await report()).previous, null, "comparison crosses the import boundary");
     await clock("2025-03-01 18:01:00");
@@ -213,7 +226,7 @@ test("Labs stats (set PGLITE_PATH to the local PGlite package)", { skip: !engine
   await t.test("authors use exactly 30 Manila dates", async () => {
     await clock("2025-02-01 15:59:59");
     const count = async () => (await scalar("stats_authors($1)", [admin])).find(a => a.id === author).views;
-    assert.equal(await count(), 27);
+    assert.equal(await count(), 1);
     await clock("2025-02-01 16:00:00");
     assert.equal(await count(), 0);
   });
@@ -222,10 +235,18 @@ test("Labs stats (set PGLITE_PATH to the local PGlite package)", { skip: !engine
   await db.exec(down);
   await db.exec(up.replaceAll("now()", "public.test_now()"));
   await service();
+  await t.test("an all-unknown batch leaves the import available", async () => {
+    const row = { day: "2025-01-31", slug: "missing", views: 1, visitors: 1 };
+    await assert.rejects(write({ kind: "import", days: [row] }), /no matching/i);
+    assert.equal((await report()).totals.views, 0);
+  });
   await t.test("slug imports credit posts and authors once, skip unknowns, preserve site totals", async () => {
     const day = "2025-01-31";
-    const days = [{ day, views: 12 }, { day, slug: "second", views: 6 },
-      { day, slug: "missing", views: 1 }];
+    for (const extra of [{}, { slug: "second" }]) {
+      await assert.rejects(write({ kind: "import", days: [{ day, views: 1, ...extra }] }), /invalid/i);
+    }
+    const days = [{ day, views: 12, visitors: 8 }, { day, slug: "second", views: 6, visitors: 3 },
+      { day, slug: "missing", views: 1, visitors: 1 }];
     const batch = { kind: "import", days };
     await assert.rejects(write({ ...batch, days: [...days, days[1]] }), /duplicate/i);
     assert.equal((await report()).totals.views, 0);
@@ -234,12 +255,12 @@ test("Labs stats (set PGLITE_PATH to the local PGlite package)", { skip: !engine
     const site = await report();
     assert.equal(site.totals.views, 12);
     assert.equal(site.nativePostViews, 0);
-    assert.equal(site.hasPostImports, true);
+    assert.equal(site.firstPostImport, day);
     assert.equal(site.postsComparable, true);
     const detail = await report(other, "post", second);
     assert.equal(detail.post.viewsAll, 6);
     assert.equal(detail.post.readEnd, null);
-    assert.equal(detail.hasPostImports, true);
+    assert.equal(detail.firstPostImport, day);
     assert.equal((await report(other, "mine")).totals.views, 6);
     assert.equal((await scalar("stats_authors($1)", [admin])).find(a => a.id === other).views, 6);
     await write({ ...view, slug: "second" });

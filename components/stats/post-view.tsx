@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { PREVIEW, previewPostById } from "@/lib/preview";
 import type { Profile } from "@/lib/database.types";
 import { CopyLinks } from "./copy-links";
-import { Audience, counted, format, getPostReport, getReport, period, ReadEnd, postDate, Tile } from "./parts";
+import { Audience, counted, format, importedMonth, getPostReport, getReport, period, ReadEnd, postDate, Tile } from "./parts";
 import { Empty, Failed } from "./states";
 import s from "./stats.module.css";
 
@@ -58,7 +58,7 @@ export async function PostView({ base, profile, id, all = false }: {
       <div className={s.tiles}>
         <Tile label="Views" value={format(totals.views)} note={share} />
         <Tile label="Visitors" value={format(totals.visitors)} note="Counted once per day" />
-        <Tile label={report.hasPostImports ? "Views since June" : "All-time views"} value={format(post.viewsAll)} />
+        <Tile label={report.firstPostImport ? "Views since " + importedMonth(report.firstPostImport) : "All-time views"} value={format(post.viewsAll)} />
         <ReadEnd {...report} />
       </div>
       {totals.views > 0 ? <Audience report={report} post /> : <Empty>No views yet.</Empty>}

@@ -1,4 +1,5 @@
 import "server-only";
+import { skipSeconds, skipSignature } from "@/lib/stats/marker";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { createAdminClient } from "@/utils/supabase/admin";
@@ -77,8 +78,16 @@ async function clearSessions(includeTeam: boolean) {
 
   // Wait for both revocations even when one request rejects.
   const results = await Promise.allSettled(values.map(async value => {
-    const { error } = await createAdminClient().from("discord_sessions").delete().eq("digest", hash(value));
-    if (error) throw new Error("Session unavailable");
+    const digest = hash(value);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const { error } = await createAdminClient().from("discord_sessions").delete().eq("digest", digest);
+        if (!error) return;
+      } catch {
+        // Retry the same idempotent deletion on a transport failure.
+      }
+    }
+    throw new Error("Session unavailable");
   }));
   if (results.some(result => result.status === "rejected")) throw new Error("Session unavailable");
 }
@@ -158,8 +167,7 @@ export async function finishDiscord(params: URLSearchParams, account: string | n
   if (typeof id !== "string" || !/^\d{17,20}$/.test(id)) throw new Error("Invalid identity");
 
   const db = createAdminClient();
-  if (next) return checkMembership(headers, next);
-  if (account) {
+  if (account && !next) {
     const { error } = await db.from("discord_links").insert({ profile_id: account, discord_id: id });
     return error ? "/dashboard/account?discord=failed" : "/dashboard/account";
   }
@@ -167,6 +175,13 @@ export async function finishDiscord(params: URLSearchParams, account: string | n
   const { data: link, error } = await db.from("discord_links").select("id, profile_id")
     .eq("discord_id", id).maybeSingle();
   if (error) throw new Error("Lookup failed");
+  if (next) {
+    const secret = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (link && secret) {
+      jar.set("labs_skip", skipSignature(secret), { ...flags, secure: true, maxAge: skipSeconds });
+    }
+    return checkMembership(headers, next);
+  }
   await clearDiscord();
   if (link) {
     const { data } = await db.from("profiles").select("role").eq("id", link.profile_id).single();

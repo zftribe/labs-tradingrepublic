@@ -10,7 +10,7 @@ export type PostRow = {
   views: number; visitors: number; viewsAll: number; readEnd: number | null;
 };
 export type Report = {
-  hasPostImports: boolean; postsComparable: boolean;
+  firstPostImport: string | null; postsComparable: boolean;
   countingSince: string | null;
   nativePostViews?: number | null; // Site scope only
   totals: Totals; previous: Totals | null; newPosts: number; previousNewPosts: number;

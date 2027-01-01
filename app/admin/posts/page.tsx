@@ -72,7 +72,7 @@ export default async function AdminPostsPage({
           <h1>All posts</h1>
           {report && <p className={s.mut}>Tap a post to see its own numbers.</p>}
         </div>
-        {report && <RankingRange hasPostImports={report.hasPostImports} base="/admin/posts" all={all} />}
+        {report && <RankingRange firstPostImport={report.firstPostImport} base="/admin/posts" all={all} />}
       </div>
       {!report && <Failed href={all ? "/admin/posts?rank=all" : "/admin/posts"} />}
       {report ? (

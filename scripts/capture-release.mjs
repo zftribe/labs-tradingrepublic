@@ -113,7 +113,7 @@ export function report(args, history = prior) {
   };
   return {
     nativePostViews: site ? sum(rows.map(p => p.views)) : null,
-    days, countingSince: day(start), hasPostImports: false, postsComparable: true,
+    days, countingSince: day(start), firstPostImport: null, postsComparable: true,
     totals: { views, visitors: Math.round(native * .68), readEnd: sum(rows.map(p => p.readEnd)) },
     newPosts: rows.filter(p => p.publishedAt >= ago(29)).length, previousNewPosts: 1,
     previous: history ? { views: 1320, visitors: 840, readEnd: 316 } : null,

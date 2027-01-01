@@ -18,7 +18,7 @@ create table labs_stats.daily (
   check (visitors between 0 and views and finished between 0 and views)
 );
 
--- A batch containing only unknown slugs still consumes the one import.
+-- Claim the single import only after storing at least one row.
 create table labs_stats.import_run (once boolean primary key check (once));
 alter table labs_stats.import_run enable row level security;
 
@@ -37,12 +37,14 @@ create table labs_stats.seen (
 create table labs_stats.receipts (
   id uuid primary key,
   day date not null references labs_stats.salts on delete cascade,
+  finished boolean not null default false,
   created_at timestamptz not null default now(),
   post_id uuid not null,
   author_id uuid not null,
   code bytea not null
 );
 create index on labs_stats.receipts(created_at);
+create index on labs_stats.receipts(post_id, code, created_at);
 
 alter table labs_stats.daily enable row level security;
 alter table labs_stats.salts enable row level security;
@@ -119,8 +121,9 @@ begin
           and (item->>'day')::date < cutoff
           and jsonb_typeof(item->'views') = 'number'
           and item->>'views' ~ '^[0-9]+$'
-          and (not (item ? 'visitors') or (jsonb_typeof(item->'visitors') = 'number'
-               and item->>'visitors' ~ '^[0-9]+$'))) is not true then
+          and jsonb_typeof(item->'visitors') = 'number'
+          and item->>'visitors' ~ '^[0-9]+$'
+          and (item->>'visitors')::int <= (item->>'views')::int) is not true then
         raise exception 'Invalid imported day';
       end if;
       scope_key := 'site';
@@ -141,8 +144,11 @@ begin
       end if;
       insert into labs_stats.daily(day,bucket,views,visitors,imported)
         values ((item->>'day')::date,scope_key,(item->>'views')::int,
-                coalesce((item->>'visitors')::int,0),true);
+                (item->>'visitors')::int,true);
     end loop;
+    if cardinality(skipped) = jsonb_array_length(p_event->'days') then
+      raise exception 'No matching rows to import';
+    end if;
     insert into labs_stats.import_run values (true);
     if cardinality(skipped) > 0 then
       return 'imported:' || (select count(distinct slug) from unnest(skipped) slug);
@@ -153,8 +159,8 @@ begin
   if visitor is null or visitor !~ '^[a-f0-9]{64}$' then return null; end if;
   if kind = 'end' then
     -- Consume atomically, bound to the original visitor and Manila date.
-    delete from labs_stats.receipts r using labs_stats.salts s
-      where r.id = (p_event->>'id')::uuid and s.day = r.day
+    update labs_stats.receipts r set finished = true from labs_stats.salts s
+      where not r.finished and r.id = (p_event->>'id')::uuid and s.day = r.day
         and r.code = sha256(convert_to(s.salt::text || visitor, 'UTF8'))
         and r.created_at between now() - interval '2 hours' and now() - interval '5 seconds'
         and exists (select from public.posts p where p.id = r.post_id and p.status = 'published'
@@ -195,6 +201,20 @@ begin
   insert into labs_stats.salts(day) values (today) on conflict do nothing;
   select sha256(convert_to(salt::text || visitor, 'UTF8')) into digest
     from labs_stats.salts where day = today;
+
+  if pid is not null then
+    -- Serialize this visitor/post pair, including across Manila midnight.
+    -- Only the daily salted code is stored. A reload never extends the window.
+    perform pg_advisory_xact_lock(hashtextextended(pid::text || visitor, 0));
+    select r.* into receipt from labs_stats.salts s
+      join labs_stats.receipts r on r.day = s.day
+        and r.code = sha256(convert_to(s.salt::text || visitor, 'UTF8'))
+      where r.post_id = pid and r.created_at > now() - interval '30 minutes'
+      order by r.created_at desc limit 1;
+    if found then
+      return case when not receipt.finished then receipt.id::text end;
+    end if;
+  end if;
 
   foreach scope_key in array scopes loop
     insert into labs_stats.seen(day,bucket,code) values (today,scope_key,digest)
@@ -292,7 +312,7 @@ begin
       select coalesce(sum(views),0) from labs_stats.daily
       where bucket like 'post:%' and not imported and day between first_day and today
     ) end,
-    'hasPostImports',exists (select from labs_stats.daily where imported and
+    'firstPostImport',(select min(day) from labs_stats.daily where imported and
       (case when p_scope = 'site' then bucket like 'post:%' else bucket = scope_key end)),
     -- Native writes update both scopes atomically. Compare imported dates too.
     'postsComparable',p_scope = 'site' and not exists (

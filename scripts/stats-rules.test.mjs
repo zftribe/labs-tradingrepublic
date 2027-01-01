@@ -47,6 +47,7 @@ function fixture(team = null, errors = null, failEndOnly = false, access = "visi
     });
     return exports;
   }
+  imports["@/lib/stats/marker"] = load(compile("lib/stats/marker.ts"));
   imports["@/lib/stats/rules"] = load(rules);
   const { POST } = load(route);
   function send(body = post, headers = {}) {

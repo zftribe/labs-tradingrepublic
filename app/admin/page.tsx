@@ -93,7 +93,7 @@ export default async function AdminHome({ searchParams }: {
       <section className={s.card}>
         <div className={s.row}>
           <h2>Most viewed posts</h2>
-          <RankingRange hasPostImports={report.hasPostImports} base={base} all={all} />
+          <RankingRange firstPostImport={report.firstPostImport} base={base} all={all} />
         </div>
         <PostList posts={top} base="/admin" all={all} />
         <Link className={`${s.btn} mt-3`} href={all ? "/admin/posts?rank=all" : "/admin/posts"}>

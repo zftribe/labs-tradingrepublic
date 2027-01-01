@@ -83,7 +83,7 @@ function report(rows: PostRow[], range: Range, site: boolean, history = false): 
   const published = posts.filter(p => p.publishedAt);
   return {
     countingSince, posts, postsComparable: site,
-    hasPostImports: posts.some(p => p.publishedAt && p.publishedAt < countingSince),
+    firstPostImport: posts.map(p => p.publishedAt?.slice(0, 10)).filter(d => d && d < countingSince).sort()[0] ?? null,
     days: visible,
     totals: { views, visitors: Math.ceil(views * 0.7), readEnd: null },
     previous: history && range === 30
@@ -107,8 +107,8 @@ export async function getPostReport(callerId: string, postId: string, range: Ran
   const caller = authorize(callerId);
   const post = catalog().find(p => p.id === postId);
   if (!post || (caller.role !== "admin" && post.authorId !== callerId)) return null;
-  const { posts, days, totals, previous, sources, countries, devices, countingSince, hasPostImports, postsComparable } = report([post], range, false);
-  return { post: posts[0], days, totals, previous, sources, countries, devices, countingSince, hasPostImports, postsComparable };
+  const { posts, days, totals, previous, sources, countries, devices, countingSince, firstPostImport, postsComparable } = report([post], range, false);
+  return { post: posts[0], days, totals, previous, sources, countries, devices, countingSince, firstPostImport, postsComparable };
 }
 
 export async function getAuthors(callerId: string): Promise<AuthorRow[]> {

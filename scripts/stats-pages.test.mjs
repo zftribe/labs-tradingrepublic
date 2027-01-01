@@ -257,15 +257,15 @@ test("mixed audience and completion use native views only and date the partial w
   assert.match(render(parts.ReadEnd, report), /Not yet/);
 });
 
-test("ranking and post tile only promise June with per-post history", async () => {
-  for (const hasPostImports of [false, true]) {
-    const expected = hasPostImports ? /since June/i : /all time/i;
-    assert.match(render(parts.RankingRange, { base:"/admin", all:true, hasPostImports }), expected);
+test("ranking and post tile label the first imported month", async () => {
+  for (const firstPostImport of [null, "2025-09-21"]) {
+    const expected = firstPostImport ? /since Sep 2025/i : /all time/i;
+    assert.match(render(parts.RankingRange, { base:"/admin", all:true, firstPostImport }), expected);
     const page = postPage({ ...parts, getPostReport: async (...args) => ({
-      ...await sample().getPostReport(...args), hasPostImports,
+      ...await sample().getPostReport(...args), firstPostImport,
     }) });
     const html = renderToStaticMarkup(await page({ base:"/dashboard", profile:preview.previewProfile, id:"p1" }));
-    assert.match(html, hasPostImports ? expected : /All-time views/);
+    assert.match(html, firstPostImport ? expected : /All-time views/);
     assert.doesNotMatch(html, /Since counting began/);
   }
 });
