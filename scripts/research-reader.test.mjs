@@ -124,6 +124,17 @@ test("reader gets the article only when published and restricted, never in previ
   assert.equal(await read(fixture("renew").page(article)), "Renew");
 });
 
+test("a checked return can only suppress renewal and never unlock the body", async () => {
+  for (const file of [article, "app/research/page.tsx"]) {
+    const args = { params, searchParams: Promise.resolve({ checked: "1" }) };
+    const html = await read(fixture("renew").page(file), args);
+    assert.match(html, /Log in with Discord/);
+    assert.doesNotMatch(html, marker);
+    const clean = file === article ? "/research/member-note" : "/research";
+    await assert.rejects(read(fixture("member").page(file), args), { message: "Redirect " + clean });
+  }
+});
+
 test("listing exposes only teasers and members skip login", async () => {
   for (const access of ["visitor", "member"]) {
     const { page, calls } = fixture(access);
@@ -140,20 +151,23 @@ test("listing exposes only teasers and members skip login", async () => {
 test("role and server denials do not read the article and provide recovery", async () => {
   for (const access of ["role", "server"]) {
     const { page, calls } = fixture(access);
-    await assert.rejects(read(page(article)), /Redirect \/research-access/);
-    await assert.rejects(read(page("app/research/page.tsx")), /Redirect \/research-access/);
+    await assert.rejects(read(page(article)), /Redirect \/citizen/);
+    await assert.rejects(read(page("app/research/page.tsx")), /Redirect \/citizen/);
     assert.equal(calls.length, 0);
-    const guidance = page("app/research-access/page.tsx");
+    const guidance = page("app/citizen/page.tsx");
     assert.equal(guidance.dynamic, "force-dynamic");
     assert.equal(guidance.metadata.robots.index, false);
     const html = await read(guidance);
-    assert.match(html, access === "role" ? /Open the TR App shop/ : /Join the Discord server/);
+    assert.match(html, access === "role" ? /See membership plans/ : /Join the Discord server/);
+    assert.ok(html.includes(access === "role" ? 'href="https://www.tradingrepublic.io/#membership"' : 'href="https://discord.gg/SXEEhgmeTn"'));
+    if (access === "role") assert.ok(html.includes("Your Discord account needs one of these roles to read ZFT Research. See what Citizen and Eternals include."));
     assert.match(html, /Check again/);
     assert.match(html, /Use another Discord account/);
     assert.equal(calls.length, 0);
   }
-  for (const access of ["visitor", "member", "renew"]) {
-    await assert.rejects(read(fixture(access).page("app/research-access/page.tsx")), /Redirect \/research$/);
+  await assert.rejects(read(fixture("renew").page("app/citizen/page.tsx")), /Redirect \/research\?checked=1$/);
+  for (const access of ["visitor", "member"]) {
+    await assert.rejects(read(fixture(access).page("app/citizen/page.tsx")), /Redirect \/research$/);
   }
 });
 
@@ -202,6 +216,8 @@ test("sitemap excludes members posts", async () => {
 
 test("public permalink and link preview never use a members body", async () => {
   const post = fixture().page("app/(public)/posts/[slug]/page.tsx");
+  assert.equal(post.revalidate, 60);
+  assert.equal(post.dynamic, undefined);
   await assert.rejects(read(post), /404/);
   assert.equal((await post.generateMetadata({ params })).title, "Not found");
   assert.match(await read(post, { params: Promise.resolve({ slug: ordinary.slug }) }), /Public body/);
@@ -220,7 +236,7 @@ test("Next config disables sharing and indexing and excludes private routes from
   const { unstable_getResponseFromNextConfig } = await import("next/experimental/testing/server.js");
   const { hasLocalMatch } = await import("next/dist/shared/lib/match-local-pattern.js");
   const nextConfig = load("next.config.ts", {}).default;
-  for (const route of ["/research", "/research/member-note", "/research-access", path]) {
+  for (const route of ["/research", "/research/member-note", "/citizen", path]) {
     const response = await unstable_getResponseFromNextConfig({ url: "https://example.test" + route, nextConfig });
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow");

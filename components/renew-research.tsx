@@ -6,9 +6,13 @@ import { useEffect, useRef } from "react";
 // completed the check already. Only an expired reader starts silent OAuth.
 export function RenewResearch({ next, remainingMs }: { next: string; remainingMs?: number }) {
   const form = useRef<HTMLFormElement>(null);
+  const submitted = useRef(false);
   useEffect(() => {
     if (!remainingMs) {
-      form.current?.submit();
+      if (form.current && !submitted.current) {
+        submitted.current = true;
+        form.current.submit();
+      }
       return;
     }
     const timer = setTimeout(() => location.reload(), remainingMs);

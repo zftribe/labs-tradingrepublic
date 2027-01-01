@@ -10,7 +10,7 @@ import { createPublicClient } from "@/utils/supabase/public";
 import { createAdminClient } from "@/utils/supabase/admin";
 
 export const dynamic = "force-dynamic";
-type Props = { params: Promise<{ slug: string }> };
+type Props = { params: Promise<{ slug: string }>; searchParams: Promise<{ checked?: string }> };
 
 async function teaser(slug: string) {
   const { data } = await createPublicClient().from("research_listing")
@@ -35,12 +35,14 @@ export async function generateMetadata({ params }: Props) {
   };
 }
 
-export default async function ResearchPost({ params }: Props) {
+export default async function ResearchPost({ params, searchParams }: Props) {
   const { slug } = await params;
   const next = `/research/${slug}`;
   const access = await researchAccess();
-  if (access === "role" || access === "server") redirect("/research-access");
-  if (access === "renew") return <RenewResearch next={next} />;
+  if (access === "role" || access === "server") redirect("/citizen");
+  const checked = (await searchParams)?.checked === "1";
+  if (access === "renew" && !checked) return <RenewResearch next={next} />;
+  if (access === "member" && checked) redirect(next);
 
   const post = await teaser(slug);
   // Never load the body for the locked response, including the RSC payload.

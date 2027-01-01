@@ -68,26 +68,27 @@ export async function researchAccess() {
   }
 }
 
-export async function clearReader() {
+async function clearSessions(includeTeam: boolean) {
   const jar = await cookies();
-  const value = jar.get(readerName)?.value;
-  jar.set(readerName, "", { ...flags, maxAge: 0 });
-  jar.set(hintName, "", { ...flags, maxAge: 0 });
-  if (value) {
+  const sessions = includeTeam ? [readerName, sessionName] : [readerName];
+  const values = sessions.flatMap(name => jar.get(name)?.value || []);
+  const names = includeTeam ? [...sessions, hintName, stateName] : [...sessions, hintName];
+  for (const name of names) jar.set(name, "", { ...flags, maxAge: 0 });
+
+  // Wait for both revocations even when one request rejects.
+  const results = await Promise.allSettled(values.map(async value => {
     const { error } = await createAdminClient().from("discord_sessions").delete().eq("digest", hash(value));
     if (error) throw new Error("Session unavailable");
-  }
+  }));
+  if (results.some(result => result.status === "rejected")) throw new Error("Session unavailable");
 }
 
-export async function clearDiscord() {
-  await clearReader();
-  const jar = await cookies();
-  const value = jar.get(sessionName)?.value;
-  jar.set(stateName, "", { ...flags, maxAge: 0 });
-  jar.set(sessionName, "", { ...flags, maxAge: 0 });
-  if (value) {
-    await createAdminClient().from("discord_sessions").delete().eq("digest", hash(value));
-  }
+export function clearReader() {
+  return clearSessions(false);
+}
+
+export function clearDiscord() {
+  return clearSessions(true);
 }
 
 async function issue(linkId: string | null) {
@@ -180,7 +181,7 @@ export async function finishDiscord(params: URLSearchParams, account: string | n
 async function checkMembership(headers: HeadersInit, next: string) {
   async function deny(reason: "server" | "role") {
     (await cookies()).set(hintName, reason, { ...flags, maxAge: 3600 });
-    return "/research-access";
+    return "/citizen";
   }
   const member = await discord("/users/@me/guilds/605759828530561059/member", { headers });
   if (member.status === 404) return deny("server");

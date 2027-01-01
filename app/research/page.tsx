@@ -20,10 +20,14 @@ function DateLine({ date }: { date: string | null }) {
   }).format(new Date(date))}</time>;
 }
 
-export default async function ResearchPage() {
+export default async function ResearchPage({ searchParams }: {
+  searchParams: Promise<{ checked?: string }>;
+}) {
   const access = await researchAccess();
-  if (access === "role" || access === "server") redirect("/research-access");
-  if (access === "renew") return <RenewResearch next="/research" />;
+  if (access === "role" || access === "server") redirect("/citizen");
+  const checked = (await searchParams)?.checked === "1";
+  if (access === "renew" && !checked) return <RenewResearch next="/research" />;
+  if (access === "member" && checked) redirect("/research");
 
   const signedIn = access === "member";
   const { data, error } = await createPublicClient()

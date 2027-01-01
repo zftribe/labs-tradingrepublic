@@ -154,7 +154,7 @@ export function PostEditor({
     setAccessError("");
     if (!editor || next === access) return;
     if (hasImage(JSON.parse(JSON.stringify(editor.getJSON())))) {
-      setAccessError(imageWarning);
+      setAccessError(imageWarning[next]);
       return;
     }
     if ((status === "published" || next === "public") && !window.confirm(next === "public"

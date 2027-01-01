@@ -14,7 +14,11 @@ export async function GET(request: NextRequest) {
   } catch {
     // Do not log OAuth URLs, credentials or upstream payloads.
   }
-  const response = NextResponse.redirect(new URL(path, request.url), 303);
+  const target = new URL(path, request.url);
+  // A browser can keep the day-long renewal hint while rejecting a new
+  // reader cookie or its deletion. Never start OAuth from this return hop.
+  if (researchPath(path)) target.searchParams.set("checked", "1");
+  const response = NextResponse.redirect(target, 303);
   response.headers.set("Referrer-Policy", "no-referrer");
   response.headers.set("Cache-Control", "no-store");
   return response;

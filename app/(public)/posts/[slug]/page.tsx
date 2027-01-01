@@ -6,8 +6,8 @@ import { createPublicClient } from "@/utils/supabase/public";
 import { Badge } from "@/components/ui/badge";
 import { PREVIEW, previewPostBySlug, previewProfile } from "@/lib/preview";
 
-// A public article can become members-only. Do not serve stale article HTML.
-export const dynamic = "force-dynamic";
+// Visibility changes invalidate the root layout in the same server action.
+export const revalidate = 60;
 
 function formatDate(date: string | null) {
   if (!date) return "";

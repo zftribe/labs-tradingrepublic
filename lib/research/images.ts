@@ -31,5 +31,8 @@ export function hasPublicImage(id: string, doc: Json) {
   return hasImage(doc, src => !src.startsWith(prefix) || !isResearchImage(id, src.slice(prefix.length)));
 }
 
-export const imageWarning =
-  "Remove all pictures from the body and save the draft or update the live post first. Existing public pictures stay public. Upload new pictures after changing access.";
+// Match the two access refusals in check_research_media (migration 0006).
+export const imageWarning = {
+  members: "This post has public pictures. Create a members draft and upload the pictures privately.",
+  public: "Remove members pictures before making this post public.",
+};

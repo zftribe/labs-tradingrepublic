@@ -9,6 +9,7 @@ export const metadata = { title: "ZFT Research access", robots: { index: false, 
 
 export default async function CitizenPage() {
   const access = await researchAccess();
+  if (access === "renew") redirect("/research?checked=1");
   if (access !== "role" && access !== "server") redirect("/research");
   const join = access === "server";
   return (
@@ -25,13 +26,13 @@ export default async function CitizenPage() {
           <p className="mx-auto mt-4 mb-6 max-w-[44ch] text-pretty text-muted-foreground">
             {join
               ? "Join the server with the account you used to log in. Then come back so we can check for Citizen or Eternals."
-              : "Your Discord account needs one of these roles to read ZFT Research. View membership options in the TR App."}
+              : "Your Discord account needs one of these roles to read ZFT Research. See what Citizen and Eternals include."}
           </p>
           <div className="flex flex-col justify-center gap-3 text-sm font-medium sm:flex-row">
-            <a href={join ? "https://discord.gg/SXEEhgmeTn" : "https://app.tradingrepublic.io/student/explore"}
+            <a href={join ? "https://discord.gg/SXEEhgmeTn" : "https://www.tradingrepublic.io/#membership"}
               rel="noreferrer" target="_blank"
               className="inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-4 text-primary-foreground hover:bg-gold-2">
-              {join ? "Join the Discord server" : "Open the TR App shop"}
+              {join ? "Join the Discord server" : "See membership plans"}
             </a>
             <form method="post" action="/auth/discord?next=/research">
               <button className="min-h-11 w-full cursor-pointer rounded-lg border border-input px-4 hover:bg-accent">Check again</button>

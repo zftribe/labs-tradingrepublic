@@ -82,13 +82,14 @@ export async function changePostAccess(id: string, expected: PostAccess, next: P
     .eq("id", id).single();
   const conflict = "The post changed. Reload it before changing access.";
   if (!post || post.access !== expected) return conflict;
-  if (hasImage(post.content_json) || /<img\b/i.test(post.content_html ?? "")) return imageWarning;
+  if (hasImage(post.content_json) || /<img\b/i.test(post.content_html ?? "")) return imageWarning[next];
   if (next === "members" && post.cover_image_url?.includes("/api/draft-media/")) {
     return "Replace the imported cover with a public cover or remove it first.";
   }
   const { error } = await db.from("posts").update({ access: next })
     .eq("id", id).eq("access", expected).eq("updated_at", post.updated_at).select("id").single();
-  if (error) return conflict;
+  // The trigger also inspects JSON outside the editor's normal content tree.
+  if (error) return error.message === imageWarning[next] ? imageWarning[next] : conflict;
   revalidatePath("/", "layout");
   return null;
 }
@@ -181,7 +182,7 @@ export async function publishPost(id: string, access: PostAccess) {
 
   const { data: post, error: fetchErr } = await supabase
     .from("posts")
-    .select("slug, content_json, published_at, updated_at")
+    .select("content_json, published_at, updated_at")
     .eq("id", id).eq("access", access)
     .single();
   if (fetchErr || !post) throw new Error(fetchErr?.message ?? "Post not found");
@@ -201,19 +202,11 @@ export async function publishPost(id: string, access: PostAccess) {
     .eq("id", id).eq("access", access).eq("updated_at", post.updated_at).select("id").single();
   if (error) throw new Error(error.message);
 
-  revalidatePath("/");
-  revalidatePath(`/posts/${post.slug}`);
-  revalidatePath("/dashboard");
+  revalidatePath("/", "layout");
 }
 
 export async function unpublishPost(id: string) {
   const supabase = await editablePost(id);
-
-  const { data: post } = await supabase
-    .from("posts")
-    .select("slug")
-    .eq("id", id)
-    .single();
 
   const { error } = await supabase
     .from("posts")
@@ -221,26 +214,16 @@ export async function unpublishPost(id: string) {
     .eq("id", id);
   if (error) throw new Error(error.message);
 
-  revalidatePath("/");
-  if (post) revalidatePath(`/posts/${post.slug}`);
-  revalidatePath("/dashboard");
+  revalidatePath("/", "layout");
 }
 
 export async function deletePost(id: string) {
   const supabase = await editablePost(id);
 
-  const { data: post } = await supabase
-    .from("posts")
-    .select("slug, status")
-    .eq("id", id)
-    .single();
-
   const { error } = await supabase.from("posts").delete().eq("id", id);
   if (error) throw new Error(error.message);
 
-  revalidatePath("/");
-  if (post?.status === "published") revalidatePath(`/posts/${post.slug}`);
-  revalidatePath("/dashboard");
+  revalidatePath("/", "layout");
   redirect("/dashboard");
 }
 
