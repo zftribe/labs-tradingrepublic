@@ -12,6 +12,44 @@ create table public.discord_sessions (
   link_id uuid references public.discord_links(id) on delete cascade,
   expires_at timestamptz not null
 );
+
+create table public.discord_post_confirmations (
+  digest text references public.discord_sessions(digest) on delete cascade,
+  post_id uuid not null,
+  expires_at timestamptz not null,
+  primary key (digest, post_id)
+);
+alter table public.discord_post_confirmations enable row level security;
+revoke all on public.discord_post_confirmations from public, anon, authenticated;
+grant select, insert, update on public.discord_post_confirmations to service_role;
+
+create function public.discord_verified_at() returns timestamptz
+language sql stable security invoker set search_path = '' as 'select now()';
+revoke all on function public.discord_verified_at() from public, anon, authenticated;
+grant execute on function public.discord_verified_at() to service_role;
+
+-- Only the server may report a successful password check. Never slide an
+-- active window, even if two confirmations arrive together.
+create function public.discord_post_confirmed(p_digest text, p_post uuid, p_verified_at timestamptz)
+returns boolean language plpgsql security invoker set search_path = '' as $fn$
+begin
+  if not exists (select from public.discord_sessions
+    where digest = p_digest and link_id is not null and now() < expires_at) then
+    return false;
+  end if;
+  if p_verified_at is not null then
+    insert into public.discord_post_confirmations as c (digest, post_id, expires_at)
+      values (p_digest, p_post, least(now(), p_verified_at) + interval '15 minutes')
+      on conflict (digest, post_id) do update set expires_at = excluded.expires_at
+      where c.expires_at <= now();
+  end if;
+  return exists (select from public.discord_post_confirmations
+    where digest = p_digest and post_id = p_post and now() < expires_at);
+end;
+$fn$;
+revoke all on function public.discord_post_confirmed(text, uuid, timestamptz) from public, anon, authenticated;
+grant execute on function public.discord_post_confirmed(text, uuid, timestamptz) to service_role;
+
 -- Keep the link but end all team sessions in the role-change transaction.
 create function public.revoke_discord_on_role_change() returns trigger
 language plpgsql security definer set search_path = '' as $$

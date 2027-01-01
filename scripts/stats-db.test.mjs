@@ -164,7 +164,25 @@ test("Labs stats (set PGLITE_PATH to the local PGlite package)", { skip: !engine
 
   const end = { kind: "end", id: next, visitor };
   assert.equal(await write(end), null);
-  await clock("2025-01-02 16:00:05");
+  await t.test("23:59 Manila view reused at 00:05 counts only daily uniques", async () => {
+    await clock("2025-01-02 16:05:00");
+    for (let i = 0; i < 3; i++) assert.equal(await write(view), next);
+    await db.exec("reset role");
+    const { rows } = await db.query("select bucket, views::int, visitors::int from labs_stats.daily where day='2025-01-03' order by bucket");
+    await service();
+    assert.deepEqual(rows, ["author:" + author, "post:" + post, "site"].map(bucket => ({ bucket, views: 0, visitors: 1 })));
+    assert.equal((await report()).nativePostViews, 2);
+  });
+
+  await t.test("L5 midnight carry leaves 30 fresh hits", async () => {
+    await db.exec("begin");
+    try {
+      const home = { ...view, kind: "home", slug: "" };
+      for (let i = 1; i <= 30; i++) assert.ok(await write(home), "hit " + i);
+      assert.equal(await write(home), null);
+    } finally { await db.exec("rollback"); }
+  });
+
   await t.test("read-end receipts are visitor-bound and consumed once", async () => {
     assert.equal(await write({ ...end, visitor: "b".repeat(64) }), null);
     assert.equal(await write(view), next);

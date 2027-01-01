@@ -50,8 +50,14 @@ test("Research migration, teaser access, media and undo", async t => {
     insert into posts(author_id, slug, title, status, content_html)
     values ('${author}', 'legacy', 'Example', 'published', '<p>Legacy</p>');
   `);
+  const functions = () => rows("select pg_get_functiondef(oid) as def from pg_proc where pronamespace='public'::regnamespace and prokind='f' order by oid");
+  const before = await functions();
+  await db.exec("update posts set title='About /research-media/' where slug='legacy'");
+  await db.query("insert into posts(author_id,slug,title,status,content_html) select author_id,'trapped','Private','published',$1 from posts where slug='legacy'", ['<img src="' + src + '">']);
+  const link = '<a href="' + src + '">note</a>';
+  await db.query("update posts set content_html=$1 where slug='legacy'", [link]);
   await db.exec(up);
-  assert.deepEqual(await rows("select access from posts"), [{ access: "public" }]);
+  assert.deepEqual(await rows("select access from posts where slug='legacy'"), [{ access: "public" }]);
   await db.exec(`
     insert into posts(id,author_id,slug,title,status,access,content_html,content_json)
     values ('${id}', '${author}', 'research', 'Notes', 'published', 'members',
@@ -62,6 +68,117 @@ test("Research migration, teaser access, media and undo", async t => {
     -- Even if an unrelated future policy is permissive, this bucket stays closed.
     create policy "permissive read" on storage.objects for select using (true);
   `);
+  const scenario = (label, run) => t.test(label, async () => {
+    await db.exec("begin");
+    try { await run(); } finally { await db.exec("rollback"); }
+  });
+  const change = set => db.exec("update posts set " + set + " where slug='legacy'");
+  const mention = "/research-media/";
+  await scenario("legacy mention can be unpublished", async () => {
+    await change("status='draft'");
+    assert.deepEqual(await rows("select status from posts where slug='legacy'"), [{ status: "draft" }]);
+  });
+  await scenario("unchanged private link cannot trap an already public post", async () => {
+    await db.exec("update posts set status='draft' where slug='trapped'");
+    assert.equal((await rows("select status from posts where slug='trapped'"))[0].status, "draft");
+  });
+  await scenario("M2 tighter access ignores unchanged legacy image", async () => {
+    await db.exec("update posts set access='members' where slug='trapped'");
+    assert.equal((await rows("select access from posts where slug='trapped'"))[0].access, "members");
+  });
+  await scenario("M2 tighter access with a safe teaser edit ignores unchanged body", () =>
+    change("access='members', title='Updated'"));
+  await scenario("M2 access alone hides a legacy foreign link", async () => {
+    await change("access='members'");
+    assert.deepEqual(await rows("select access,content_html from posts where slug='legacy'"),
+      [{ access: "members", content_html: link }]);
+  });
+  await scenario("M2 access cannot add a foreign link", () =>
+    assert.rejects(change("access='members',content_html=content_html || '" + link + "'"), /Upload body pictures/));
+  await db.exec("delete from posts where slug='trapped'");
+  // Clear the legacy title so each negative test exercises its own input.
+  await db.exec("update posts set title='Example',content_html='<p>Legacy</p>' where slug='legacy'");
+  for (const [field, value] of Object.entries({
+    title: mention, excerpt: mention, content_html: "<p>" + mention + " " + src + "</p>",
+    content_json: JSON.stringify({ type: "text", text: mention + " " + src }),
+  })) await scenario("plain text in " + field + " saves and publishes", async () => {
+    await change("status='draft'");
+    await change(field + "='" + value + "'");
+    await change("status='published'");
+  });
+  const html = url => "content_html='<img src=\"" + url + "\">'";
+  const json = url => "content_json='" + JSON.stringify({ content: [{ marks: [{ attrs: { href: url } }] }] }) + "'";
+  for (const [label, attr, url] of [
+    ["data", "data", src], ["action", "action", src], ["formaction", "formaction", src],
+    ["object/upload/sign", "href", "/storage/v1/object/upload/sign/research-media/" + name],
+    ["future route", "href", "https://example.test/storage//v1/next/a/../b/research-media/" + name],
+    ["deep escapes", "href", src.replaceAll("/", "%2525252F")],
+    ["srcset", "srcset", "/ok.png 1x, " + src + " 2x"],
+    ["poster", "poster", src], ["data-src", "data-src", src],
+    ["xlink", "xlink:href", src], ["style", "style", "background:url(" + src + ")"],
+    ["dot", "href", src.replace("/api/", "/api/./")],
+    ["parent", "href", src.replace("/api/", "/api/x/../")],
+    ["slashes", "src", src.replace("/api/", "/api///")],
+    ["encoded parent", "href", src.replace("/api/", "/api/x/%2e%2E/")],
+    ["direct object", "href", "/storage/v1/object/research-media/" + name],
+  ]) {
+    const tag = attr === "srcset" ? "img" : attr === "poster" ? "video" : "a";
+    for (const [kind, set] of [
+      ["HTML", `content_html='<${tag} ${attr}="${url}">'`],
+      ["JSON mark", "content_json='" + JSON.stringify({ marks: [{ attrs: { [attr]: url } }] }) + "'"],
+    ]) await scenario("M1 " + kind + " refuses " + label, () =>
+      assert.rejects(change(set), /Remove members pictures/));
+  }
+  await scenario("M1 nested Tiptap attributes refuse private paths", () =>
+    assert.rejects(change("content_json='" + JSON.stringify({ attrs: { nested: [{ href: src }] } }) + "'"), /Remove members pictures/));
+  await scenario("M1 one classifier drops authority and resolves paths", async () => {
+    const classify = async url => (await db.query("select research_url($1) as private", [url])).rows[0].private;
+    assert.equal(await classify("https://api/research-media/" + name), false);
+    assert.equal(await classify("//example.test/a/../../API//x/%2e./research-media/" + name), true);
+    assert.equal(await classify("/api/research-media/../public/" + name), false);
+    assert.equal(await classify("/research-media/"), false);
+  });
+  const encoded = src.replaceAll("/", "%2F");
+  for (const [label, set] of Object.entries({
+    "quoted greater-than before src": html(encoded).replace("<img", '<img alt="a > b"'),
+    "JSON image": "content_json='" + JSON.stringify({ type: "image", attrs: { src: encoded } }) + "'",
+    "foreign image": html(src), "mixed case": html(src.toUpperCase()),
+    absolute: html("https://example.test" + src), percent: html(encoded),
+    numeric: html(src.replaceAll("/", "&#47;")), named: html(src.replaceAll("/", "&sol;")),
+    "encoded storage": json("/storage/v1/object/sign/research-media/".replaceAll("/", "%2f") + name),
+    "encoded letters": html(src.replace("research", "%72esearch")),
+    hex: html(src.replaceAll("/", "&#x2f;")), nested: json(encoded),
+    "HTML link": "content_html='<a href=\"" + encoded + "\">x</a>'",
+    title: "title='" + encoded + "'", excerpt: "excerpt='" + encoded + "'",
+    cover: "cover_image_url='" + encoded + "'", slug: "slug='" + encoded + "'",
+    ...Object.fromEntries(["object/public","object/sign","object/authenticated","render/image/public","render/image/sign","render/image/authenticated"].map(path =>
+      [path, json("https://example.test/storage/v1/" + path + "/research-media/" + name + "?token=example")])),
+  })) await scenario("published refuses " + label, () =>
+    assert.rejects(change(set), /Remove members pictures|public cover/));
+  await scenario("public draft checks image at publish", async () => {
+    await change("status='draft'");
+    await change(html(src));
+    await assert.rejects(change("status='published'"), /Remove members pictures/);
+  });
+  await scenario("timestamped draft refuses private link", async () => {
+    await change("status='draft'");
+    await assert.rejects(change("published_at=now()," + json(encoded)), /Remove members pictures/);
+  });
+  await scenario("unpublish cannot smuggle a private link", () =>
+    assert.rejects(change("status='draft'," + json(encoded)), /Remove members pictures/));
+  await scenario("members reject foreign picture", () =>
+    assert.rejects(db.exec("update posts set " + html(src.replace(id, other)) + " where slug='research'"), /Upload body pictures/));
+  await scenario("members reject foreign link", () =>
+    assert.rejects(db.exec("update posts set " + json(src.replace(id, other)) + " where slug='research'"), /Upload body pictures/));
+  await scenario("members reject draft cover", () =>
+    assert.rejects(db.exec("update posts set cover_image_url='/api/draft-media/file' where slug='research'"), /public cover/));
+  await scenario("members can add own picture then unpublish and delete", async () => {
+    const [{ id: own }] = await rows("select id from posts where slug='legacy'");
+    await change("access='members'");
+    await change(html(src.replace(id, own)));
+    await change("status='draft'");
+    assert.equal((await rows("delete from posts where slug='legacy' and status='draft' returning id")).length, 1);
+  });
   await t.test("members views and receipts cannot use public paths", async () => {
     const visitor = "a".repeat(64);
     const view = { kind: "post", slug: "research", visitor, source: "discord", country: "PH", device: "phone" };
@@ -139,6 +256,7 @@ test("Research migration, teaser access, media and undo", async t => {
     assert.deepEqual(await rows(`delete from posts where slug='${slug}' returning access`), [{ access: "members" }]);
   }
   await db.exec(undo);
+  assert.deepEqual(await functions(), before, "exact pre-0006 functions");
   await assert.rejects(db.query("select access from posts"), /does not exist/);
   assert.deepEqual(await rows(bucket), [{ public: false }]);
   await db.exec("set role anon");

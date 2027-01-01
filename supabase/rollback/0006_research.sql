@@ -14,6 +14,7 @@ $$;
 drop view public.research_listing;
 drop trigger posts_check_research_media on public.posts;
 drop function public.check_research_media();
+drop function public.research_url(text, boolean);
 alter policy "post_tags are public" on public.post_tags
   using (true);
 

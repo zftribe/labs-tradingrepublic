@@ -6,12 +6,13 @@ import { useEditor, EditorContent, type Editor } from "@tiptap/react";
 import { useModerationPassword } from "@/components/moderation";
 import { toast } from "sonner";
 import { ExternalLink, Loader2, Trash2 } from "lucide-react";
-import { uploadImage } from "@/lib/upload-image";
+import { uploadImage, UploadConfirmationError } from "@/lib/upload-image";
 import { getExtensions } from "@/lib/tiptap/extensions";
 import { cleanTiptapDoc } from "@/lib/tiptap/clean";
 import { hasImage, hasPublicImage, imageWarning } from "@/lib/research/images";
-import type { PostAccess, ResearchPost } from "@/lib/research/types";
+import { confirmationRequired, type PostAccess, type ResearchPost } from "@/lib/research/types";
 import {
+  confirmPostEdit,
   changePostAccess,
   savePost,
   setPostTags,
@@ -41,6 +42,30 @@ export function PostEditor({
   preview?: boolean;
 }) {
   const { ask, prompt } = useModerationPassword(confirmPassword);
+  // Coalesce simultaneous refusals. Never retain the password in editor state.
+  const pending = useRef<Promise<boolean> | null>(null);
+  const confirmEdit = useCallback(() => {
+    pending.current ??= (async () => {
+      if (await confirmPostEdit(post.id)) return true;
+      const password = await ask();
+      if (password == null) return false;
+      const ok = await confirmPostEdit(post.id, password);
+      if (!ok) toast.error(confirmationRequired);
+      return ok;
+    })().finally(() => { pending.current = null; });
+    return pending.current;
+  }, [ask, post.id]);
+
+  useEffect(() => {
+    if (confirmPassword) void confirmEdit().catch(() => toast.error(confirmationRequired));
+  }, [confirmEdit, confirmPassword]);
+
+  const withConfirmation = useCallback(async <T,>(write: () => Promise<T>): Promise<T> => {
+    const result = await write();
+    const message = typeof result === "object" && result && "error" in result ? result.error : result;
+    if (message === confirmationRequired && confirmPassword && await confirmEdit()) return write();
+    return result;
+  }, [confirmEdit, confirmPassword]);
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
@@ -67,6 +92,7 @@ export function PostEditor({
   const [cropState, setCropState] = useState<{ src: string | null; key: number }>(
     { src: null, key: 0 },
   );
+  const savedTags = useRef(initialTags.join(", "));
   const [tagsValue, setTagsValue] = useState(initialTags.join(", "));
 
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -134,7 +160,7 @@ export function PostEditor({
     }
     setSaveState("saving");
     try {
-      const result = await savePost(post.id, {
+      const result = await withConfirmation(() => savePost(post.id, {
         access: audience.current,
         title: title.current.trim() || "Untitled",
         excerpt: excerpt.current.trim() || null,
@@ -143,7 +169,7 @@ export function PostEditor({
         // action serialization drops null-prototype objects, silently losing
         // every media node's src. Round-trip to plain objects first.
         content_json: JSON.parse(JSON.stringify(editor.getJSON())),
-      });
+      }));
       if (result.error) {
         setSaveState("idle");
         toast.error(result.error, { id: "post-save-error" });
@@ -157,7 +183,7 @@ export function PostEditor({
       toast.error("Couldn't save changes");
       return false;
     }
-  }, [editor, post.id, preview]);
+  }, [withConfirmation, editor, post.id, preview]);
 
   const scheduleSave = useCallback(() => {
     setSaveState("saving");
@@ -177,11 +203,9 @@ export function PostEditor({
     if ((status === "published" || next === "public") && !window.confirm(next === "public"
       ? "Allow anyone to read this post? Published posts become public immediately."
       : "Limit this post to Citizen and Eternals members immediately? The title, cover, excerpt and date stay public.")) return;
-    const password = next === "public" ? await ask() : undefined;
-    if (password === null) return;
     setChangingAccess(true);
     try {
-      const error = preview ? null : await changePostAccess(post.id, access, next, password);
+      const error = preview ? null : await withConfirmation(() => changePostAccess(post.id, access, next));
       if (error) {
         setAccessError(error);
         return;
@@ -195,11 +219,19 @@ export function PostEditor({
     }
   }
 
-  async function uploadFile(file: File, isCover = false): Promise<string> {
+  async function uploadFile(file: File, isCover = false): Promise<string | null> {
     if (preview) {
       throw new Error("preview");
     }
-    return uploadImage(file, post.id, audience.current, isCover);
+    const upload = () => uploadImage(file, post.id, audience.current, isCover);
+    try {
+      return await upload();
+    } catch (error) {
+      if (!(error instanceof UploadConfirmationError)) throw error;
+      if (confirmPassword && await confirmEdit()) return upload();
+      toast.error(error.message);
+      return null;
+    }
   }
 
   // Upload a File and insert it at the cursor — shared by the toolbar button,
@@ -214,6 +246,7 @@ export function PostEditor({
     setUploads(n => n + 1);
     try {
       const url = await uploadFile(file);
+      if (!url) return;
       ed.chain().focus().setImage({ src: url, alt: file.name }).run();
     } catch {
       toast.error("Image upload failed");
@@ -274,6 +307,7 @@ export function PostEditor({
     try {
       const file = new File([blob], "cover.jpg", { type: "image/jpeg" });
       const url = await uploadFile(file, true);
+      if (!url) return;
       cover.current = url;
       setCoverPreview(url);
       scheduleSave();
@@ -285,15 +319,22 @@ export function PostEditor({
   }
 
   async function saveTags() {
-    if (preview) return;
+    if (preview) return true;
     const names = tagsValue
       .split(",")
       .map((t) => t.trim())
       .filter(Boolean);
     try {
-      await setPostTags(post.id, names);
+      const error = await withConfirmation(() => setPostTags(post.id, names));
+      if (error) {
+        toast.error(error);
+        return false;
+      }
+      savedTags.current = tagsValue;
+      return true;
     } catch {
       toast.error("Couldn't save tags");
+      return false;
     }
   }
 
@@ -310,8 +351,9 @@ export function PostEditor({
       // Don't publish stale content if the save failed.
       const saved = await doSave();
       if (!saved) return; // doSave already reported the failure.
-      await saveTags();
-      await publishPost(post.id, audience.current);
+      if (!await saveTags()) return;
+      const error = await withConfirmation(() => publishPost(post.id, audience.current));
+      if (error) { toast.error(error); return; }
       setStatus("published");
       toast.success(wasPublished ? "Changes are live" : "Published");
       router.refresh();
@@ -330,9 +372,7 @@ export function PostEditor({
     }
     setPublishing(true);
     try {
-      const password = await ask();
-      if (password === null) return;
-      const error = await unpublishPost(post.id, password);
+      const error = await withConfirmation(() => unpublishPost(post.id));
       if (error) { toast.error(error); return; }
       setStatus("draft");
       toast.success("Moved back to draft");
@@ -351,9 +391,7 @@ export function PostEditor({
     }
     if (!window.confirm("Delete this post? This cannot be undone.")) return;
     try {
-      const password = await ask();
-      if (password === null) return;
-      const error = await deletePost(post.id, password);
+      const error = await withConfirmation(() => deletePost(post.id));
       if (error) { toast.error(error); return; }
     } catch {
       toast.error("Couldn't delete");
@@ -541,7 +579,7 @@ export function PostEditor({
             className="min-h-12"
             value={tagsValue}
             onChange={(e) => setTagsValue(e.target.value)}
-            onBlur={saveTags}
+            onBlur={() => { if (tagsValue !== savedTags.current) void saveTags(); }}
             placeholder="markets, research, macro"
           />
           <p className="text-xs text-muted-foreground">

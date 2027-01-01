@@ -40,5 +40,5 @@ export async function EditPost({ id, admin = false }: { id: string; admin?: bool
   }
 
   const confirmPassword = post.author_id !== profile.id && Boolean((await teamIdentity())?.discord);
-  return <PostEditor confirmPassword={confirmPassword} post={post} initialTags={tags} />;
+  return <PostEditor key={post.id} confirmPassword={confirmPassword} post={post} initialTags={tags} />;
 }

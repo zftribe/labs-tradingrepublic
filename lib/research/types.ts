@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Post } from "@/lib/database.types";
 
+export const confirmationRequired = "Confirm your current Labs password and try again.";
 export type PostAccess = "public" | "members";
 export type ResearchPost = Post & { access: PostAccess };
 export type ResearchListing = Pick<Post,

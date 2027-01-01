@@ -1,5 +1,5 @@
 import test from "node:test";
-import { checkFixtureImages, report, smallTargets, verifyLandings } from "./capture-release.mjs";
+import { checkFixtureImages, isLocalHotUpdateAbort, report, smallTargets, verifyLandings } from "./capture-release.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
@@ -16,6 +16,19 @@ test("F1 capture never changes image loading before hydration", () => {
 test("F2 development excludes analytics and failed requests print their URL", () => {
   assert.match(layout, /NODE_ENV === "production" && <Analytics/);
   assert.match(capture, /"requestfailed"[\s\S]{0,180}request\.url\(\)/);
+});
+
+test("capture tolerates only aborted webpack hot updates from the dev origin", () => {
+  const origin = "http://127.0.0.1:3000";
+  const aborted = "net::ERR_ABORTED";
+  const path = "/_next/static/webpack/1e43134bee0969b9.hot-update.json";
+  assert.ok(isLocalHotUpdateAbort(origin, origin + path, aborted));
+  assert.ok(isLocalHotUpdateAbort(origin, origin + "/_next/static/webpack/webpack.abc.hot-update.js", aborted));
+  assert.equal(isLocalHotUpdateAbort(origin, origin + "/_next/static/webpack/main.js", aborted), false);
+  assert.equal(isLocalHotUpdateAbort(origin, "https://outside.example.test" + path, aborted), false);
+  assert.equal(isLocalHotUpdateAbort(origin, "http://127.0.0.1:3001" + path, aborted), false);
+  assert.equal(isLocalHotUpdateAbort(origin, origin + path, "net::ERR_FAILED"), false);
+  assert.equal(isLocalHotUpdateAbort(origin, origin + path + ".map", aborted), false);
 });
 
 test("F3 capture rejects small targets and exercises chart keys", () => {

@@ -12,7 +12,7 @@ export const teamIdentity = cache(async () => {
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (user) return { id: user.id, discord: false };
   const session = await currentDiscord();
-  return session && !session.reader ? { id: session.id, discord: true } : null;
+  return session && !session.reader ? { id: session.id, discord: true, digest: session.digest } : null;
 });
 
 // Discord has no Supabase JWT. Callers must scope every service query to

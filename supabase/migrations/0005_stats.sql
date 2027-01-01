@@ -9,13 +9,15 @@ create table labs_stats.daily (
   bucket text not null,
   views bigint not null default 0,
   visitors bigint not null default 0,
+  -- A visitor whose view began yesterday may have no view today.
+  carried bigint not null default 0 check (carried between 0 and visitors and (not imported or carried = 0)),
   finished bigint not null default 0,
   imported boolean not null default false,
   sources jsonb not null default '{}',
   countries jsonb not null default '{}',
   devices jsonb not null default '{}',
   primary key (bucket, day),
-  check (visitors between 0 and views and finished between 0 and views)
+  check (visitors between 0 and views + carried and finished between 0 and views)
 );
 
 -- Claim the single import only after storing at least one row.
@@ -212,6 +214,19 @@ begin
       where r.post_id = pid and r.created_at > now() - interval '30 minutes'
       order by r.created_at desc limit 1;
     if found then
+      if receipt.day <> today then
+        foreach scope_key in array scopes loop
+          -- A carried visitor has not consumed a view in this minute.
+          insert into labs_stats.seen(day,bucket,code,hits) values (today,scope_key,digest,0)
+            on conflict do nothing;
+          if found then
+            insert into labs_stats.daily as d(day,bucket,visitors,carried)
+              values (today,scope_key,1,1)
+              on conflict (bucket,day) do update set
+                visitors = d.visitors + 1, carried = d.carried + 1;
+          end if;
+        end loop;
+      end if;
       return case when not receipt.finished then receipt.id::text end;
     end if;
   end if;

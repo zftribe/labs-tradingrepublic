@@ -74,6 +74,7 @@ under Account. Invitees save a password before linking. Team sessions last
 eight hours and check current roles on each request. Research readers get one
 hour. No provider credentials persist.
 Disconnecting or deleting an account cascades to its Discord sessions.
+An admin who forgot the Labs password asks the Supabase project owner to reset it in Supabase Auth; Discord sign-in keeps working meanwhile.
 
 To roll back, restore the previous application first. Back up the private
 links securely if needed. Running `supabase/rollback/0004_discord.sql` removes
@@ -100,6 +101,7 @@ Keep the access policy in place during rollback. The corresponding 0006 undo
 refuses to run while any members row remains, including drafts. Do not change
 access to public to bypass that refusal. The private bucket and its restrictive
 storage policy survive rollback. Coordinate any archive separately.
+The 0006 undo restores the current rule allowing anonymous readers to see draft tag links.
 
 ## 5. Run it
 

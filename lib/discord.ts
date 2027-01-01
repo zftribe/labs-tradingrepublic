@@ -33,7 +33,7 @@ export async function currentDiscord() {
   if (data.link_id === null) return { reader: true as const };
   const { data: link } = await db.from("discord_links").select("profile_id")
     .eq("id", data.link_id).maybeSingle();
-  return link ? { reader: false as const, id: link.profile_id } : null;
+  return link ? { reader: false as const, id: link.profile_id, digest: hash(value) } : null;
 }
 
 // Separate cookie names let linked editors read as members without replacing

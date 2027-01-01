@@ -7,7 +7,7 @@ export async function confirmedAdmin(password?: string) {
   const me = await requireAdmin();
   const identity = await teamIdentity();
   if (!identity || identity.id !== me.id) return null;
-  if (!identity.discord) return me;
+  if (!identity.discord) return { ...me, verifiedAt: null };
   if (typeof password !== "string" || !password || !await take("confirm:" + me.id, 10)) return null;
 
   const { data: { user } } = await createAdminClient().auth.admin.getUserById(me.id);
@@ -18,6 +18,12 @@ export async function confirmedAdmin(password?: string) {
     { auth: { persistSession: false, autoRefreshToken: false } }).auth;
   const { data, error } = await auth.signInWithPassword({ email: user.email, password });
   if (error || !data.session) return null;
-  await auth.signOut({ scope: "local" });
-  return data.user?.id === me.id ? me : null;
+  try {
+    if (data.user?.id !== me.id) return null;
+    // Capture database time immediately, before isolated session cleanup.
+    const { data: verifiedAt, error } = await createAdminClient().rpc("discord_verified_at");
+    return error || !verifiedAt ? null : { ...me, verifiedAt };
+  } finally {
+    await auth.signOut({ scope: "local" });
+  }
 }

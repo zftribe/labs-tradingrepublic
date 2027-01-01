@@ -20,6 +20,11 @@ export interface Database {
         Insert: { profile_id: string; discord_id: string };
         Update: never; Relationships: [];
       };
+      discord_post_confirmations: {
+        Row: { digest: string; post_id: string; expires_at: string };
+        Insert: { digest: string; post_id: string; expires_at: string };
+        Update: { expires_at: string }; Relationships: [];
+      };
       discord_sessions: {
         Row: { digest: string; link_id: string | null; expires_at: string };
         Insert: { digest: string; link_id: string | null; expires_at: string };
@@ -119,6 +124,11 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      discord_verified_at: { Args: Record<string, never>; Returns: string };
+      discord_post_confirmed: {
+        Args: { p_digest: string; p_post: string; p_verified_at: string | null };
+        Returns: boolean;
+      };
       stats_write: { Args: { p_event: Json }; Returns: string | null };
       stats_report: {
         Args: { p_caller: string; p_range: string; p_scope: "site" | "mine" | "post"; p_post?: string };

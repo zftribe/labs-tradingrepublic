@@ -43,7 +43,8 @@ function fixture(roles = [], role = null) {
     discord_sessions: [],
   };
   const db = {
-    rpc(name, { p_bucket, p_limit }) {
+    rpc(name, { p_bucket, p_limit } = {}) {
+      if (name === "discord_verified_at") return { data: new Date().toISOString() };
       assert.equal(name, "discord_take");
       used.set(p_bucket, (used.get(p_bucket) ?? 0) + 1);
       return { data: used.get(p_bucket) <= p_limit };
@@ -217,6 +218,30 @@ test("OAuth start enforces origin, rate limit and minimal scopes", async () => {
   assert.equal(location.searchParams.get("state"), discord.hash(cookie.value));
   for (let i = 1; i < 20; i++) assert.equal((await POST(request)).status, 303);
   assert.equal((await POST(request)).status, 429);
+});
+
+test("D1 forged cookies and headers cannot replace a database confirmation", async () => {
+  const { imports, discord, start, rows, cookies, db } = fixture([], "admin");
+  await discord.finishDiscord(start(), null);
+  const id = crypto.randomUUID();
+  rows.posts = [{ id, author_id: crypto.randomUUID(), access: "public", status: "published" }];
+  cookies.set("confirmed", { value: "true" });
+  imports["next/headers"].headers = () => new Headers({ "x-confirmed": "true", "x-post-id": id });
+  imports["@/lib/research/types"] = load("lib/research/types.ts", imports);
+  for (const dep of ["research/images", "slug", "sanitize", "confirm-admin"]) imports["@/lib/" + dep] = {};
+  let checks = 0;
+  db.rpc = (name, args) => {
+    assert.equal(name, "discord_post_confirmed");
+    assert.equal(args.p_digest, rows.discord_sessions[0].digest);
+    assert.equal(args.p_post, id);
+    assert.equal(args.p_verified_at, null);
+    checks++;
+    return { data: false };
+  };
+  const actions = load("app/dashboard/actions.ts", imports);
+  const result = await actions.savePost(id, { access: "public", confirmed: true });
+  assert.match(result.error, /Confirm your current Labs password/);
+  assert.equal(checks, 1);
 });
 
 test("server refuses another author's edits, tag changes, uploads and deletion", async () => {

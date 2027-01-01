@@ -4,13 +4,13 @@ import { revalidatePath } from "next/cache";
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { createAdminClient } from "@/utils/supabase/admin";
-import { requireUser, teamClient } from "@/lib/auth";
+import { requireUser, teamClient, teamIdentity } from "@/lib/auth";
 import { confirmedAdmin } from "@/lib/confirm-admin";
 import { slugify } from "@/lib/slug";
 import { renderPostHtml } from "@/lib/sanitize";
 import { PREVIEW } from "@/lib/preview";
 import type { Json } from "@/lib/database.types";
-import { researchClient, type PostAccess } from "@/lib/research/types";
+import { confirmationRequired as denied, researchClient, type PostAccess } from "@/lib/research/types";
 import { hasImage, hasPublicImage, imageWarning, researchImageUrl } from "@/lib/research/images";
 
 // Slug uniqueness is global (posts.slug has a UNIQUE constraint), but a normal
@@ -58,22 +58,38 @@ export async function createDraft() {
 
 // Admin moderation can open another author's post from /admin/posts.
 // Check ownership before every operation, including writes to post_tags.
-const denied = "Confirm your current Labs password and try again.";
-type PostClient = ReturnType<typeof researchClient>;
-function editablePost(id: string): Promise<PostClient>;
-function editablePost(id: string, moderation: { password?: string } | undefined): Promise<PostClient | null>;
-async function editablePost(id: string, moderation?: { password?: string }) {
+async function editablePost(id: string, { password }: { password?: string } = {}) {
   const profile = await requireUser();
   const db = researchClient(await teamClient());
   const { data } = await db.from("posts").select("author_id").eq("id", id).single();
   if (!data || (data.author_id !== profile.id && profile.role !== "admin")) {
     throw new Error("Post not found");
   }
-  if (moderation && data.author_id !== profile.id &&
-      (await confirmedAdmin(moderation.password))?.id !== profile.id) {
-    return null;
+  if (data.author_id === profile.id) return db;
+  const identity = await teamIdentity();
+  if (!identity || identity.id !== profile.id) return null;
+  if (!identity.discord) return db;
+  const { digest } = identity;
+  if (!digest) return null;
+
+  // The database checks both lifetimes. No browser timestamp or grant is accepted.
+  const check = (verifiedAt: string | null) => db.rpc("discord_post_confirmed", {
+    p_digest: digest, p_post: id, p_verified_at: verifiedAt,
+  });
+  if (!password) {
+    const active = await check(null);
+    return !active.error && active.data ? db : null;
   }
-  return db;
+  // A second tab may have confirmed while the dialog was open. Always
+  // verify an explicit password, even when a grant already exists.
+  const admin = await confirmedAdmin(password);
+  if (admin?.id !== profile.id || admin.verifiedAt == null) return null;
+  const grant = await check(admin.verifiedAt);
+  return !grant.error && grant.data ? db : null;
+}
+
+export async function confirmPostEdit(id: string, password?: string) {
+  return Boolean(await editablePost(id, { password }));
 }
 
 function checkAccess(access: PostAccess) {
@@ -83,7 +99,7 @@ function checkAccess(access: PostAccess) {
 // Access changes are explicit. A delayed autosave from an older tab must
 // never turn a members post public or save private edits into a public row.
 export async function changePostAccess(id: string, expected: PostAccess, next: PostAccess, password?: string) {
-  const db = await editablePost(id, expected === "members" && next === "public" ? { password } : undefined);
+  const db = await editablePost(id, { password });
   if (!db) return denied;
   checkAccess(expected);
   checkAccess(next);
@@ -115,6 +131,7 @@ export async function savePost(
   },
 ) {
   const supabase = await editablePost(id);
+  if (!supabase) return { error: denied };
   checkAccess(input.access);
   if (input.access === "members" && hasPublicImage(id, input.content_json)) {
     return { error: imageWarning.pasted };
@@ -153,6 +170,7 @@ export async function savePost(
 
 export async function setPostTags(postId: string, tagNames: string[]) {
   const supabase = await editablePost(postId);
+  if (!supabase) return denied;
 
   const names = Array.from(
     new Set(tagNames.map((t) => t.trim()).filter(Boolean)),
@@ -188,6 +206,7 @@ export async function setPostTags(postId: string, tagNames: string[]) {
 
 export async function publishPost(id: string, access: PostAccess) {
   const supabase = await editablePost(id);
+  if (!supabase) return denied;
   checkAccess(access);
 
   const { data: post, error: fetchErr } = await supabase
@@ -250,6 +269,7 @@ export async function prepareImage(extension: string, postId?: string, access?: 
   if (postId) {
     if (!/^[a-f0-9-]{36}$/i.test(postId)) throw new Error("Invalid post");
     const db = await editablePost(postId);
+    if (!db) return denied;
     if (!access) throw new Error("Missing access");
     checkAccess(access);
     const { data: post } = await db.from("posts").select("access").eq("id", postId).single();

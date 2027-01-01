@@ -110,6 +110,8 @@ async function prepareCharts() {
   }
 }
 const key = randomUUID();
+const confirmations = new Map();
+const fixturePassword = randomUUID();
 const payload = randomBytes(32).toString("hex") + "." + (Date.now() + 3600000);
 const reader = payload + "." + createHmac("sha256", key).update("reader:" + payload).digest("hex");
 const hash = value => createHash("sha256").update(value).digest("hex");
@@ -165,6 +167,20 @@ async function fixture(req, res) {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(data));
   }
+  const admin = { ...profiles[1], email: "admin@example.test" };
+  if (pathname === "/rest/v1/rpc/discord_take") return send(true);
+  if (pathname === "/auth/v1/admin/users/" + admin.id) return send(admin);
+  if (pathname === "/auth/v1/token" && req.method === "POST") {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const credentials = JSON.parse(body);
+    if (credentials.email !== admin.email || credentials.password !== fixturePassword) {
+      return res.writeHead(400).end();
+    }
+    return send({ user: admin, access_token: randomUUID(), refresh_token: randomUUID(),
+      expires_in: 3600, token_type: "bearer" });
+  }
+  if (pathname === "/auth/v1/logout") return send({});
   if (pathname === "/auth/v1/admin/users") {
     return send({ users: profiles.map(p => ({ id: p.id, email: p.role + "@example.test", last_sign_in_at: now })) });
   }
@@ -194,6 +210,14 @@ async function fixture(req, res) {
     const row = catalog.find(p => "eq." + p.id === searchParams.get("id"));
     if (!row || "access" in update || searchParams.get("access") !== "eq." + row.access) return res.writeHead(409).end();
     return send({ id: row.id });
+  }
+  if (pathname === "/rest/v1/rpc/discord_post_confirmed" && req.method === "POST") {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const grant = JSON.parse(body);
+    assert.equal(grant.p_digest, hash("admin"));
+    if (grant.p_confirm) confirmations.set(grant.p_post, Date.now() + 900000);
+    return send(Date.now() < confirmations.get(grant.p_post));
   }
   const tables = {
     profiles, posts: catalog, post_tags: [],
@@ -251,6 +275,12 @@ export function verifyLandings(landings) {
   assert.deepEqual(landings, [360, 1280].map(width => ({ width, url: membership, status: 200 })));
 }
 
+export function isLocalHotUpdateAbort(origin, requestUrl, errorText) {
+  if (errorText !== "net::ERR_ABORTED") return false;
+  const url = new URL(requestUrl);
+  return url.origin === origin && /^\/_next\/static\/webpack\/.*\.hot-update\.(json|js)$/.test(url.pathname);
+}
+
 async function pictures(browser, origin, out, covers) {
   const errors = [], measurements = [], landings = [];
   for (const width of [360, 820, 1280]) {
@@ -259,9 +289,10 @@ async function pictures(browser, origin, out, covers) {
     });
     let name = "startup", allowPlans = false, landingStatus;
     context.on("requestfailed", request => {
-      const failure = [width, name, request.url(), request.failure()?.errorText];
+      const url = request.url(), errorText = request.failure()?.errorText;
+      const failure = [width, name, url, errorText];
       console.error("requestfailed", ...failure);
-      errors.push(failure);
+      if (!isLocalHotUpdateAbort(origin, url, errorText)) errors.push(failure);
     });
     context.on("console", message => {
       if (message.type() === "error") errors.push([width, name, message.text(), message.location().url]);
@@ -436,7 +467,18 @@ async function pictures(browser, origin, out, covers) {
       assert.equal(await page.getByRole("link", { name: "View", exact: true }).getAttribute("href"), "/research/" + post.slug);
       await shot();
       saves.length = 0;
+      confirmations.clear();
+      async function confirmEditor(id) {
+        if (role !== "admin") return;
+        const dialog = page.getByRole("dialog", { name: "Confirm moderation" });
+        await dialog.getByLabel("Confirm your Labs password").fill(fixturePassword);
+        await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
+        const until = Date.now() + 10000;
+        while (!confirmations.has(id) && Date.now() < until) await delay(50);
+        assert.ok(confirmations.has(id), "Admin confirmed this post");
+      }
       await visit(role + "-editor", detail + "/edit", "Who can read this post?");
+      await confirmEditor(post.id);
       const choice = page.locator("#access");
       assert.equal(await choice.inputValue(), "members");
       await page.locator(".ProseMirror").waitFor();
@@ -444,11 +486,6 @@ async function pictures(browser, origin, out, covers) {
       await shot();
       await page.waitForTimeout(3000);
       assert.equal(saves.length, 0, "Opening must not autosave");
-      if (role === "admin") {
-        await page.getByRole("button", { name: "Unpublish", exact: true }).click();
-        await page.getByRole("dialog", { name: "Confirm moderation" }).waitFor();
-        await page.getByRole("button", { name: "Cancel", exact: true }).click();
-      }
       await choice.selectOption("public");
       const privateRefusal = "Remove members pictures before making this post public.";
       await page.getByText(privateRefusal, { exact: true }).waitFor();
@@ -479,6 +516,7 @@ async function pictures(browser, origin, out, covers) {
       }
       saves.length = 0;
       await visit(role + "-public-refusal", base + "/posts/" + publicPost.id + "/edit", "Who can read this post?");
+      await confirmEditor(publicPost.id);
       await page.locator(".ProseMirror img").first().waitFor();
       await page.waitForTimeout(3000);
       assert.equal(saves.length, 0, "Public picture opened without a save");

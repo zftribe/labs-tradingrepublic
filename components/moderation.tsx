@@ -1,19 +1,20 @@
 "use client";
 
-import { useRef, useTransition } from "react";
+import { useCallback, useRef, useTransition } from "react";
+import { confirmationRequired } from "@/lib/research/types";
 import { toast } from "sonner";
 import { adminUnpublishPost } from "@/app/admin/actions";
 
 export function useModerationPassword(required: boolean) {
   const dialog = useRef<HTMLDialogElement>(null);
   const resolve = useRef<(password: string | null) => void>(() => {});
-  function ask() {
+  const ask = useCallback(() => {
     if (!required) return Promise.resolve(undefined);
     return new Promise<string | null>(done => {
       resolve.current = done;
       dialog.current!.showModal();
     });
-  }
+  }, [required]);
   const prompt = required && (
     <dialog ref={dialog} aria-label="Confirm moderation" className="m-auto rounded-lg bg-card p-6 text-foreground backdrop:bg-black/60"
       onClose={event => { event.currentTarget.querySelector("form")?.reset(); resolve.current(null); }}>
@@ -46,13 +47,16 @@ export function Unpublish({ id, title, required, disabled, className }: {
   return <>
     <button className={className} disabled={disabled || pending} aria-label={"Unpublish " + title}
       onClick={() => start(async () => {
-        const password = await ask();
-        if (password === null) return;
         const form = new FormData();
         form.set("id", id);
-        if (password) form.set("password", password);
         try {
-          const error = await adminUnpublishPost(form);
+          let error = await adminUnpublishPost(form);
+          if (required && error === confirmationRequired) {
+            const password = await ask();
+            if (!password) return;
+            form.set("password", password);
+            error = await adminUnpublishPost(form);
+          }
           if (error) toast.error(error);
         } catch {
           toast.error("Couldn't unpublish");

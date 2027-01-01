@@ -36,20 +36,33 @@ function fixture(updateError, mode = "author") {
     content_json: { type: "doc", content: [] }, content_html: "<p>Example</p>",
     updated_at: new Date().toISOString(),
   };
+  const writes = [];
+  const session = { digest: crypto.randomUUID(), now: Date.now() };
+  const grants = new Map();
   const buckets = [];
   const invalidations = [];
   const cache = {
     revalidatePath(...args) { invalidations.push([...args, row.access, row.status]); },
   };
   const db = {
+    rpc(name, { p_digest, p_post, p_verified_at } = {}) {
+      if (name === "discord_verified_at") return { data: new Date(session.now).toISOString() };
+      assert.equal(name, "discord_post_confirmed");
+      const key = p_digest + p_post;
+      if (p_verified_at && !(session.now < grants.get(key))) grants.set(key, Date.parse(p_verified_at) + 900000);
+      return { data: session.now < grants.get(key) };
+    },
     from(table) {
+      if (table === "post_tags") return {
+        delete() { writes.push("tags"); return { eq() {} }; },
+      };
       assert.equal(table, "posts");
       let matches = true;
       let changes;
       return {
         select() { return this; },
-        update(input) { changes = input; return this; },
-        delete() { changes = { status: "deleted" }; return this; },
+        update(input) { writes.push("post"); changes = input; return this; },
+        delete() { writes.push("delete"); changes = { status: "deleted" }; return this; },
         eq(name, value) { matches &&= row[name] === value; return this; },
         then(resolve) { resolve(this.single()); },
         single() {
@@ -63,7 +76,7 @@ function fixture(updateError, mode = "author") {
     storage: { from(bucket) {
       buckets.push(bucket);
       return {
-        createSignedUploadUrl: () => ({ data: { token: crypto.randomUUID() } }),
+        createSignedUploadUrl() { writes.push("upload"); return { data: { token: crypto.randomUUID() } }; },
         uploadToSignedUrl: () => ({}),
         getPublicUrl(path) {
           assert.equal(bucket, "post-media");
@@ -79,16 +92,16 @@ function fixture(updateError, mode = "author") {
   db.auth = { admin: { getUserById: () => ({ data: { user } }) } };
   const shared = {
     "@/lib/auth": { requireUser: () => me, requireAdmin: () => me, teamClient: () => db,
-      teamIdentity: () => ({ id: me.id, discord: mode !== "password" }) },
+      teamIdentity: () => ({ id: me.id, discord: (session.mode ?? mode) !== "password", digest: session.digest }) },
     "@/utils/supabase/admin": { createAdminClient: () => db },
-    "@/lib/discord": { take: () => true },
+    "@/lib/discord": { take: (key, limit) => { assert.equal(key, "confirm:" + me.id); assert.equal(limit, 10); return !session.limited; } },
     "@supabase/supabase-js": { createClient: () => ({ auth: {
       signInWithPassword: ({ password }) => password === correct
         ? { data: { user, session: {} } } : { error: true },
-      signOut() {},
+      signOut() { session.now += session.delay ?? 0; },
     } }) },
   };
-  shared["@/lib/confirm-admin"] = load("lib/confirm-admin.ts", shared);
+  shared["@/lib/confirm-admin"] = load("lib/confirm-admin.ts", shared, { Date: { now: () => session.now + (session.skew ?? 0) } });
   const actions = load("app/dashboard/actions.ts", {
     ...shared,
     "node:crypto": crypto, "next/cache": cache, "next/navigation": { redirect() {} },
@@ -105,7 +118,7 @@ function fixture(updateError, mode = "author") {
     "@/utils/supabase/admin": { createAdminClient: () => db },
     ...shared, "@/app/dashboard/actions": actions,
   });
-  return { correct, row, id, actions, buckets, uploadImage, admin, invalidations };
+  return { session, grants, writes, correct, row, id, actions, buckets, uploadImage, admin, invalidations };
 }
 
 const refusal = "This post has public pictures. Create a members draft and upload the pictures privately.";
@@ -243,9 +256,148 @@ for (const [name, run, field, expected] of [
   });
 }
 
+for (const [name, run, write] of [
+  ["adminUnpublishPost", f => {
+    const form = new FormData();
+    form.set("id", f.id);
+    form.set("confirmed", "true");
+    return f.admin.adminUnpublishPost(form);
+  }, "post"],
+  ["save", f => f.actions.savePost(f.id, { ...f.row, title: "Edited" }), "post"],
+  ["publish", f => f.actions.publishPost(f.id, "public"), "post"],
+  ["tags", f => f.actions.setPostTags(f.id, []), "tags"],
+  ["upload", f => f.actions.prepareImage("png", f.id, "public"), "upload"],
+  ["delete", f => f.actions.deletePost(f.id), "delete"],
+  ["unpublish", f => f.actions.unpublishPost(f.id), "post"],
+  ["access", f => f.actions.changePostAccess(f.id, "public", "members"), "post"],
+]) {
+  test("D1 " + name + " is scoped to session, post and 15 minutes", async () => {
+    for (const mode of name === "adminUnpublishPost" ? ["discord", "own", "password"] : ["discord", "author", "own", "password"]) {
+      const f = fixture(null, mode);
+      if (name === "publish") f.row.status = "draft";
+      if (mode === "discord") {
+        const refused = async () => {
+          const before = structuredClone(f.row);
+          const result = await run(f);
+          assert.deepEqual(f.row, before);
+          assert.deepEqual(f.writes, []);
+          assert.match(result?.error ?? result, /Confirm your current Labs password/);
+        };
+        await refused();
+        const confirm = pw => f.actions.confirmPostEdit(f.id, pw);
+        assert.equal(await confirm(crypto.randomUUID()), false);
+        await refused();
+        assert.equal(await confirm(f.correct), true);
+        const digest = f.session.digest;
+        f.session.digest = crypto.randomUUID();
+        await refused();
+        f.session.digest = digest;
+        f.id = f.row.id = crypto.randomUUID();
+        await refused();
+        assert.equal(await confirm(f.correct), true);
+        f.session.now += 899999;
+        assert.equal(await confirm(), true);
+        f.session.now++;
+        await refused();
+        assert.equal(await confirm(f.correct), true);
+      }
+      await run(f);
+      assert.deepEqual(f.writes, [write]);
+      if (mode !== "discord") assert.equal(f.grants.size, 0);
+    }
+  });
+}
+
+test("L3 database clock controls expiry despite application clock skew", async () => {
+  const f = fixture(null, "discord");
+  f.session.skew = 60000;
+  assert.equal(await f.actions.confirmPostEdit(f.id, f.correct), true);
+  f.session.now += 900000;
+  assert.equal(await f.actions.confirmPostEdit(f.id), false);
+});
+
+test("L3 isolated sign-out does not extend the window", async () => {
+  const f = fixture(null, "discord");
+  f.session.delay = 5000;
+  await f.actions.confirmPostEdit(f.id, f.correct);
+  f.session.now += 895000;
+  assert.equal(await f.actions.confirmPostEdit(f.id), false);
+});
+
+for (const active of [true, false]) {
+  test(active ? "L4 active grant skips prompt" : "L4 prompt follows server refusal", async () => {
+    const f = fixture(null, "discord");
+    if (active) await f.actions.confirmPostEdit(f.id, f.correct);
+    const events = [];
+    const { Unpublish } = load("components/moderation.tsx", {
+      react: { useRef: current => ({ current: current ?? { showModal() { events.push("prompt"); } } }),
+        useCallback: fn => fn, useTransition: () => [false, fn => fn()] },
+      "react/jsx-runtime": jsx, sonner: { toast: { error: assert.fail } },
+      "@/lib/research/types": load("lib/research/types.ts"),
+      "@/app/admin/actions": { adminUnpublishPost(form) {
+        events.push("server");
+        return f.admin.adminUnpublishPost(form);
+      } },
+    }, { FormData });
+    const children = Unpublish({ id: f.id, required: true }).props.children;
+    const pending = children[0].props.onClick();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(events, active ? ["server"] : ["server", "prompt"]);
+    if (!active) {
+      assert.deepEqual(f.writes, []);
+      children[1].props.onClose({ currentTarget: { querySelector: () => null } });
+    }
+    await pending;
+    assert.equal(f.row.status, active ? "draft" : "published");
+  });
+}
+
+test("L4 typo rejected even if another tab confirmed", async () => {
+  const f = fixture(null, "discord");
+  await f.actions.confirmPostEdit(f.id, f.correct);
+  const form = new FormData();
+  form.set("id", f.id);
+  form.set("password", crypto.randomUUID());
+  assert.match(await f.admin.adminUnpublishPost(form), /Confirm your current Labs password/);
+  assert.deepEqual(f.writes, []);
+});
+
+test("D1 wrong or rate-limited password stores nothing", async () => {
+  const f = fixture(null, "discord");
+  assert.equal(await f.actions.confirmPostEdit(f.id, crypto.randomUUID()), false);
+  f.session.limited = true;
+  assert.equal(await f.actions.confirmPostEdit(f.id, f.correct), false);
+  assert.equal(f.grants.size, 0);
+});
+
+test("D1 password session and forged client values cannot confirm Discord edits", async () => {
+  const f = fixture(null, "password");
+  assert.equal(await f.actions.confirmPostEdit(f.id, f.correct), true);
+  assert.equal(f.grants.size, 0);
+  f.session.mode = "discord";
+  const fake = { confirmed: true, expires_at: "2099-01-01", digest: f.session.digest,
+    headers: { confirmed: "true" }, cookie: "confirmed=true" };
+  assert.equal(await f.actions.confirmPostEdit(f.id, fake), false);
+  const result = await f.actions.savePost(f.id, { ...f.row, ...fake }, fake);
+  assert.match(result.error, /Confirm your current Labs password/);
+  assert.deepEqual(f.writes, []);
+});
+
+test("D1 a late save does not renew confirmation", async () => {
+  const f = fixture(null, "discord");
+  await f.actions.confirmPostEdit(f.id, f.correct);
+  f.session.now += 899999;
+  await f.actions.savePost(f.id, { ...f.row, title: "First" });
+  f.session.now++;
+  await f.actions.savePost(f.id, { ...f.row, title: "Second" });
+  assert.equal(f.row.title, "First");
+  assert.deepEqual(f.writes, ["post"]);
+});
+
 test("D1 save and publish can edit but cannot change access or unpublish", async () => {
-  const { actions, row, id } = fixture(null, "discord");
+  const { actions, row, id, correct } = fixture(null, "discord");
   row.access = "members";
+  await actions.confirmPostEdit(id, correct);
   await assert.rejects(actions.publishPost(id, "public"));
   await assert.rejects(actions.savePost(id, { ...row, access: "public", status: "draft" }));
   await actions.savePost(id, { ...row, status: "draft", title: "New title" });
@@ -257,7 +409,7 @@ test("D1 save and publish can edit but cannot change access or unpublish", async
   assert.equal(row.access, "members");
 });
 
-function loadEditor(actions, useEditor) {
+function loadEditor(actions, useEditor, overrides = {}) {
   const ignore = () => null;
   return load("components/editor/post-editor.tsx", {
     react: React, "react/jsx-runtime": jsx, "next/navigation": { useRouter: ignore },
@@ -266,10 +418,12 @@ function loadEditor(actions, useEditor) {
     sonner: {}, "lucide-react": { ExternalLink: ignore, Loader2: ignore, Trash2: ignore },
     "@/lib/upload-image": {}, "@/lib/tiptap/extensions": { getExtensions: ignore },
     "@/lib/tiptap/clean": { cleanTiptapDoc: ignore }, "@/lib/research/images": images,
+    "@/lib/research/types": load("lib/research/types.ts"),
     "@/app/dashboard/actions": actions, "@/components/ui/button": { Button: ignore },
     "@/components/ui/input": { Input: ignore }, "@/components/ui/label": { Label: ignore },
     "@/components/ui/textarea": { Textarea: ignore }, "@/components/ui/badge": { Badge: ignore },
     "./toolbar": { Toolbar: ignore }, "./cover-crop-dialog": { CoverCropDialog: ignore },
+    ...overrides,
   }, { setTimeout, clearTimeout, window: { confirm: () => true } }).PostEditor;
 }
 
@@ -307,6 +461,87 @@ test("F6 opening and normalizing an editor for three seconds saves nothing, typi
     });
     assert.equal(calls.length, 1);
     assert.equal(calls[0][1].content_json.content[1].content[0].text, "x");
+  } finally {
+    await React.act(() => root.unmount());
+    globalThis.window = previous.window;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act;
+    window.close();
+  }
+});
+
+test("D1 editor asks only a Discord admin editing another writer", async () => {
+  for (const mode of ["own", "author", "password", "discord"]) {
+    const { row, id } = fixture();
+    const profile = { id: ["own", "author"].includes(mode) ? row.author_id : crypto.randomUUID() };
+    const { EditPost } = load("components/editor/edit-post.tsx", {
+      "react/jsx-runtime": jsx, "next/navigation": {}, "@/lib/preview": {},
+      "@/components/editor/post-editor": { PostEditor: () => null },
+      "@/lib/research/types": load("lib/research/types.ts"),
+      "@/lib/auth": {
+        requireAdmin: () => profile, requireUser: () => profile,
+        teamIdentity: () => ({ discord: mode !== "password" }),
+        teamClient: () => ({ from: table => ({
+          select() { return this; },
+          eq() { return table === "posts" ? this : { data: [] }; },
+          single() { return { data: row }; },
+        }) }),
+      },
+    });
+    const editor = await EditPost({ id, admin: mode !== "author" });
+    assert.equal(editor.props.confirmPassword, mode === "discord");
+  }
+});
+
+test("D1 editor keeps typed text through expiry and re-confirms once", async () => {
+  const window = new Window();
+  const previous = { window: globalThis.window, act: globalThis.IS_REACT_ACT_ENVIRONMENT };
+  globalThis.window = window;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(window.document.body);
+  try {
+    const f = fixture(null, "discord");
+    f.row.title = "Sample";
+    let prompts = 0, options, upload;
+    let doc = f.row.content_json;
+    const editor = { getJSON: () => doc, chain: () => editor,
+      focus: () => editor, setImage: () => editor, run() {} };
+    const ask = async () => { prompts++; assert.deepEqual(f.writes, []); return f.correct; };
+    const PostEditor = loadEditor(f.actions, config => { options = config; return editor; }, {
+      "@/components/moderation": { useModerationPassword: () => ({
+        ask,
+      }) },
+      "@/components/ui/button": { Button: ({ children, onClick }) => jsx.jsx("button", { children, onClick }) },
+      "@/lib/upload-image": { uploadImage: (...args) => (upload = f.uploadImage(...args)) },
+      "next/navigation": { useRouter: () => ({ refresh() {} }) },
+      sonner: { toast: { error() {}, success() {} } },
+    });
+    await React.act(() => root.render(React.createElement(PostEditor, {
+      post: f.row, initialTags: [], confirmPassword: true,
+    })));
+    assert.equal(prompts, 1);
+    options.onCreate({ editor });
+    doc = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Typed" }] }] };
+    f.session.now += 900000;
+    await React.act(async () => {
+      options.onUpdate({ editor, transaction: { docChanged: true } });
+      await new Promise(done => setTimeout(done, 1600));
+    });
+    assert.equal(prompts, 2);
+    assert.deepEqual(f.writes, ["post"]);
+    assert.equal(f.row.content_json.content[0].content[0].text, "Typed");
+    f.writes.length = 0;
+    const update = Array.from(window.document.querySelectorAll("button")).find(el => el.textContent === "Update");
+    await React.act(async () => update.click());
+    assert.equal(prompts, 2);
+    assert.equal(f.row.content_json.content[0].content[0].text, "Typed");
+    assert.deepEqual(f.writes, ["post", "tags", "post"]);
+    await React.act(async () => {
+      options.editorProps.handleDrop(null, { dataTransfer: { files: [{ name: "study.png", type: "image/png" }] },
+        preventDefault() {} });
+      await upload;
+    });
+    assert.deepEqual(f.writes, ["post", "tags", "post", "upload"]);
+    assert.equal(prompts, 2);
   } finally {
     await React.act(() => root.unmount());
     globalThis.window = previous.window;
