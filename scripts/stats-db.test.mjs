@@ -65,7 +65,7 @@ test("Labs stats (set PGLITE_PATH to the local PGlite package)", { skip: !engine
   await t.test("roles cannot read private tables or spoof a caller via RPC", async () => {
     for (const role of ["anon", "authenticated"]) {
       await db.exec("reset role; set role " + role);
-      for (const table of ["daily", "salts", "seen", "receipts"]) {
+      for (const table of ["import_run", "daily", "salts", "seen", "receipts"]) {
         await assert.rejects(db.query("select * from labs_stats." + table), /permission denied/);
         // Check explicit grants separately: a missing schema grant can mask them.
         assert.equal(await scalar(`has_table_privilege(current_user,
@@ -84,6 +84,15 @@ test("Labs stats (set PGLITE_PATH to the local PGlite package)", { skip: !engine
   assert.equal(await scalar("to_regnamespace('labs_stats')"), null);
   assert.equal(await scalar("(select count(*)::int from pg_proc where pronamespace='public'::regnamespace and proname like 'stats_%')"), 0);
   assert.equal(await scalar("(select count(*)::int from posts)"), 3);
+  await t.test("0004 and 0005 roll back in reverse order and reapply together", async () => {
+    await db.exec(read("supabase/rollback/0004_discord.sql"));
+    assert.equal(await scalar("to_regclass('public.discord_links')"), null);
+    await db.exec(read("supabase/migrations/0004_discord.sql"));
+    await db.exec(up);
+    assert.ok(await scalar("to_regclass('public.discord_links')"));
+    assert.ok(await scalar("to_regclass('labs_stats.daily')"));
+    await db.exec(down);
+  });
   // Replay the same DDL with a controllable wall clock for midnight and TTLs.
   await clock("2025-01-02 15:59:58");
   await db.exec(up.replaceAll("now()", "public.test_now()"));
@@ -105,6 +114,8 @@ test("Labs stats (set PGLITE_PATH to the local PGlite package)", { skip: !engine
     assert.deepEqual(result.days.at(-2), { day: "2025-01-01", views: 9, imported: true });
     assert.equal(result.previous, null);
     assert.equal(result.totals.readEnd, null);
+    assert.equal(result.postsComparable, false);
+    assert.equal(result.hasPostImports, false);
   });
 
   await t.test("drafts, missing targets and arbitrary search terms never count", async () => {
@@ -196,6 +207,41 @@ test("Labs stats (set PGLITE_PATH to the local PGlite package)", { skip: !engine
     assert.equal(result.previous.views, 33);
     assert.equal(result.totals.views, 0);
     assert.equal((await report(admin, "site", null, "all")).previous, null);
+  });
+  await t.test("authors use exactly 30 Manila dates", async () => {
+    await clock("2025-02-01 15:59:59");
+    const count = async () => (await scalar("stats_authors($1)", [admin])).find(a => a.id === author).views;
+    assert.equal(await count(), 27);
+    await clock("2025-02-01 16:00:00");
+    assert.equal(await count(), 0);
+  });
+
+  await db.exec("reset role");
+  await db.exec(down);
+  await db.exec(up.replaceAll("now()", "public.test_now()"));
+  await service();
+  await t.test("slug imports credit posts and authors once, skip unknowns, preserve site totals", async () => {
+    const day = "2025-01-31";
+    const days = [{ day, views: 12 }, { day, slug: "second", views: 6 },
+      { day, slug: "missing", views: 1 }];
+    const batch = { kind: "import", days };
+    await assert.rejects(write({ ...batch, days: [...days, days[1]] }), /duplicate/i);
+    assert.equal((await report()).totals.views, 0);
+    assert.equal(await write(batch), "imported:1");
+    await assert.rejects(write(batch), /already imported/i);
+    const site = await report();
+    assert.equal(site.totals.views, 12);
+    assert.equal(site.hasPostImports, true);
+    assert.equal(site.postsComparable, true);
+    const detail = await report(other, "post", second);
+    assert.equal(detail.post.viewsAll, 6);
+    assert.equal(detail.post.readEnd, null);
+    assert.equal(detail.hasPostImports, true);
+    assert.equal((await report(other, "mine")).totals.views, 6);
+    assert.equal((await scalar("stats_authors($1)", [admin])).find(a => a.id === other).views, 6);
+    await write({ ...view, slug: "second" });
+    assert.equal((await report()).totals.views, 13);
+    assert.equal((await report()).sources[0].views, 1);
   });
   await db.exec("reset role");
   await db.exec(down);

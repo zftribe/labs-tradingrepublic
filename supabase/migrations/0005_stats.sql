@@ -18,6 +18,10 @@ create table labs_stats.daily (
   check (visitors between 0 and views and finished between 0 and views)
 );
 
+-- A batch containing only unknown slugs still consumes the one import.
+create table labs_stats.import_run (once boolean primary key check (once));
+alter table labs_stats.import_run enable row level security;
+
 create table labs_stats.salts (
   day date primary key,
   salt uuid not null default gen_random_uuid()
@@ -96,11 +100,12 @@ declare
   first_hit int;
   item jsonb;
   cutoff date;
+  skipped text[] := array[]::text[];
 begin
   if kind = 'import' then
     -- Serialize even disjoint imports, and exclude simultaneous native writes.
     lock table labs_stats.daily in share row exclusive mode;
-    if exists (select from labs_stats.daily where imported) then
+    if exists (select from labs_stats.import_run) then
       raise exception 'Stats already imported';
     end if;
     select least(today, min(day)) into cutoff from labs_stats.daily;
@@ -118,10 +123,30 @@ begin
                and item->>'visitors' ~ '^[0-9]+$'))) is not true then
         raise exception 'Invalid imported day';
       end if;
+      scope_key := 'site';
+      if item ? 'slug' then
+        if (jsonb_typeof(item->'slug') = 'string' and item->>'slug' ~ '^[a-zA-Z0-9_-]+$') is not true then
+          raise exception 'Invalid imported slug';
+        end if;
+        select id, author_id into pid, aid from public.posts where slug = item->>'slug' for share;
+        if not found then
+          skipped := array_append(skipped, item->>'slug');
+          continue;
+        end if;
+        scope_key := 'post:'||pid;
+        -- Visitors across posts cannot be deduplicated from these totals.
+        insert into labs_stats.daily as d(day,bucket,views,imported)
+          values ((item->>'day')::date,'author:'||aid,(item->>'views')::int,true)
+          on conflict (bucket,day) do update set views = d.views + excluded.views;
+      end if;
       insert into labs_stats.daily(day,bucket,views,visitors,imported)
-        values ((item->>'day')::date,'site',(item->>'views')::int,
+        values ((item->>'day')::date,scope_key,(item->>'views')::int,
                 coalesce((item->>'visitors')::int,0),true);
     end loop;
+    insert into labs_stats.import_run values (true);
+    if cardinality(skipped) > 0 then
+      return 'imported:' || (select count(distinct slug) from unnest(skipped) slug);
+    end if;
     return 'imported';
   end if;
 
@@ -255,6 +280,14 @@ begin
   )
   select jsonb_build_object(
     'countingSince',started,
+    'hasPostImports',exists (select from labs_stats.daily where imported and
+      (case when p_scope = 'site' then bucket like 'post:%' else bucket = scope_key end)),
+    -- Native writes update both scopes atomically. Compare imported dates too.
+    'postsComparable',p_scope = 'site' and not exists (
+      select day from labs_stats.daily
+      where imported and day between first_day and today and (bucket = 'site' or bucket like 'post:%')
+      group by day having not bool_or(bucket = 'site') or not bool_or(bucket like 'post:%')
+    ),
     'days',(select jsonb_agg(jsonb_build_object('day',first_day+i,'views',coalesce(c.views,0),
                     'imported',coalesce(c.imported,false)) order by i)
             from generate_series(0,today-first_day) i left join current_days c on c.day = first_day+i),
@@ -279,7 +312,7 @@ begin
       select coalesce(sum(views),0) as lifetime,
         coalesce(sum(views) filter (where day >= first_day),0) as hits,
         coalesce(sum(visitors) filter (where day >= first_day),0) as uniques,
-        sum(finished) filter (where day >= first_day) as ends
+        sum(finished) filter (where day >= first_day and not imported) as ends
       from labs_stats.daily where bucket = 'post:'||p.id
     ) t
   )
@@ -307,7 +340,8 @@ begin
   end if;
   return (select coalesce(jsonb_agg(jsonb_build_object(
     'id',a.id,'name',a.display_name,'role',a.role,'published',p.published,'drafts',p.drafts,
-    'views',coalesce((select sum(views) from labs_stats.daily where bucket = 'author:'||a.id),0)
+    'views',coalesce((select sum(views) from labs_stats.daily where bucket = 'author:'||a.id
+      and day between (now() at time zone 'Asia/Manila')::date - 29 and (now() at time zone 'Asia/Manila')::date),0)
   ) order by a.display_name,a.id),'[]')
   from public.profiles a cross join lateral (
     select count(*) filter (where status='published') published,

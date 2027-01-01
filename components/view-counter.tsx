@@ -18,10 +18,19 @@ export function ViewCounter() {
   const params = useSearchParams();
   const from = params.get("from");
   const search = path === "/search" ? params.get("q") : null;
-  const landed = useRef(false);
+  const landing = useRef<{ host: string; from: string | null } | null>(null);
 
   useEffect(() => {
     if (navigator.webdriver) return;
+    // Capture on entry, even if navigation beats the first visibility timer.
+    if (!landing.current) {
+      let host = "";
+      try {
+        if (document.referrer) host = new URL(document.referrer).hostname;
+      } catch { /* Treat an opaque referrer as hidden. */ }
+      landing.current = host === location.hostname ? { host: "", from: null } : { host, from };
+    }
+    const source = landing.current;
     const post = path.startsWith("/posts/");
     let stopped = false;
     let sent = false;
@@ -52,10 +61,7 @@ export function ViewCounter() {
     async function count() {
       if (sent || stopped || !visible()) return;
       sent = true;
-      const host = landed.current ? location.hostname :
-        document.referrer ? new URL(document.referrer).hostname : "";
-      landed.current = true;
-      const response = await send({ path, host, from });
+      const response = await send({ path, ...source });
       if (!post || response.status !== 200 || stopped) return;
       code = (await response.json()).code;
       if (!stopped) schedule();

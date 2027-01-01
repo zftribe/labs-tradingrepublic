@@ -19,7 +19,7 @@ function compile(path) {
 const rules = compile("lib/stats/rules.ts");
 const route = compile("app/api/view/route.ts");
 
-function fixture(team = null) {
+function fixture(team = null, errors = null, failEndOnly = false) {
   const writes = [];
   let lookups = 0;
   let time = Date.UTC(2025, 0, 1);
@@ -27,6 +27,7 @@ function fixture(team = null) {
     "node:crypto": crypto, "server-only": {},
     "@/lib/auth": { teamIdentity: async () => { lookups++; return team; } },
     "@/lib/stats/store": { recordEvent: async event => {
+      if (errors && (!failEndOnly || event.kind === "end")) throw Error("private failure");
       writes.push(structuredClone(event));
       return event.kind === "end" ? "counted" : id;
     } },
@@ -34,7 +35,7 @@ function fixture(team = null) {
   function load(code) {
     const exports = {};
     runInNewContext(code, {
-      exports, URL, Request, Response, Buffer, TextDecoder, TextEncoder,
+      console: { error: (...args) => errors?.push(args) }, exports, URL, Request, Response, Buffer, TextDecoder, TextEncoder,
       Date: class extends Date { static now() { return time; } },
       process: { env: { SUPABASE_SERVICE_ROLE_KEY: crypto.randomUUID() } },
       require(name) {
@@ -173,18 +174,18 @@ test("only an intact view code inside its reading window reaches end processing"
 // browser, real network requests, or wall-clock sleeps.
 test("visibility, client navigation and short-post reading", async () => {
   const document = Object.assign(new EventTarget(), {
-    visibilityState: "hidden", prerendering: false,
+    referrer: "https://www.facebook.com/private", visibilityState: "hidden", prerendering: false,
     querySelectorAll: () => [{ getAttribute: () => marker }],
   });
-  const requests = [], timers = new Map(), landed = { current: false };
+  const requests = [], timers = new Map(), landed = { current: null };
   let path = post.path, marker = "story", cleanup, intersect;
   const imports = {
     react: { useRef: () => landed, useEffect: effect => { cleanup = effect(); } },
-    "next/navigation": { usePathname: () => path, useSearchParams: () => new URLSearchParams() },
+    "next/navigation": { usePathname: () => path, useSearchParams: () => new URLSearchParams(path === post.path ? "from=discord" : "") },
   };
   const exports = {};
   runInNewContext(compile("components/view-counter.tsx"), {
-    exports, require: name => imports[name], document, navigator: {}, location: { hostname: "example.test" },
+    URL, exports, require: name => imports[name], document, navigator: {}, location: { hostname: "example.test" },
     window: {
       setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
       clearTimeout(fn) { timers.delete(fn); },
@@ -243,7 +244,51 @@ test("visibility, client navigation and short-post reading", async () => {
   marker = "next";
   exports.ViewCounter();
   await fire(1000);
+  assert.deepEqual(requests.at(-1), { path, host: post.host, from: "discord" });
   assert.deepEqual(requests.map(r => r.path), [post.path, undefined, path]);
   cleanup();
   assert.equal(timers.size, 0);
+});
+
+test("self referrer is hidden on reload", async () => {
+  const { send, writes } = fixture();
+  await send({ path: "/", host: "example.test" });
+  assert.equal(writes[0].source, "hidden");
+  await send({ path: "/", host: "example.test", from: "discord" });
+  assert.equal(writes[1].source, "hidden");
+});
+
+test("country Google domains and exact Android packages", async () => {
+  const { send, writes } = fixture();
+  for (const [source, hosts] of Object.entries({
+    search: ["google.com.sg", "google.ae", "www.google.co.uk", "com.google.android.googlequicksearchbox"],
+    facebook: ["com.facebook.katana", "com.facebook.lite", "com.facebook.orca"],
+    other: ["notgoogle.com", "google.evil.com", "google.co.uk.invalid", "x.com.facebook.katana"],
+  })) for (const host of hosts) {
+    await send({ path: "/", host });
+    assert.equal(writes.at(-1).source, source, host);
+  }
+});
+
+test("failed writes emit only a fixed word once a minute", async () => {
+  const errors = [];
+  const { send, advance } = fixture(null, errors);
+  await send({ path: "/admin" });
+  assert.deepEqual(errors, []);
+  assert.equal((await send()).status, 204);
+  advance(59999);
+  await send();
+  assert.deepEqual(errors, [["view"]]);
+  advance(1);
+  await send();
+  assert.deepEqual(errors, [["view"], ["view"]]);
+});
+
+test("completion errors are distinguishable without logging the receipt", async () => {
+  const errors = [];
+  const { send, advance } = fixture(null, errors, true);
+  const { code } = await (await send()).json();
+  advance(5100);
+  await send({ code });
+  assert.deepEqual([...errors], [["completion"]]);
 });

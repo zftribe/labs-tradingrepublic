@@ -1,11 +1,21 @@
 import "server-only";
+import * as store from "@/lib/stats/store";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type { DayCount, PostRow, Report, Share, Totals } from "@/lib/stats/types";
 import { Empty } from "./states";
 import s from "./stats.module.css";
 
-export { getAuthors, getReport, getPostReport } from "@/lib/stats/sample";
+async function reports() {
+  if (process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_PREVIEW_MODE === "true") {
+    return import("@/lib/stats/sample");
+  }
+  return store;
+}
+
+export const getAuthors: typeof store.getAuthors = async (...args) => (await reports()).getAuthors(...args);
+export const getReport: typeof store.getReport = async (...args) => (await reports()).getReport(...args);
+export const getPostReport: typeof store.getPostReport = async (...args) => (await reports()).getPostReport(...args);
 
 export const format = (n: number) => n.toLocaleString("en-US");
 export const shortDate = (iso: string) => new Date(iso).toLocaleDateString("en-US", {
@@ -24,10 +34,11 @@ export function period(days: DayCount[]) {
 export function headline(report: Report) {
   const { views } = report.totals;
   const best = report.posts.reduce((n, post) => post.status === "published" ? Math.max(n, post.views) : n, 0);
-  if (views > 0 && best <= views) {
-    if (best * 4 === views) return "One post brought a quarter of your views";
-    if (best * 2 === views) return "One post brought half of your views";
-    if (best * 2 > views) return "One post brought more than half of your views";
+  if (report.postsComparable && views > 0 && best <= views) {
+    const share = best * 100 / views;
+    if (share >= 23 && share <= 27) return "One post brought about a quarter of your views";
+    if (share >= 45 && share <= 55) return "One post brought about half of your views";
+    if (share > 55) return "One post brought more than half of your views";
   }
   return "Your last 30 days";
 }
@@ -40,18 +51,29 @@ export function Tile({ label, value, note }: { label: string; value: ReactNode; 
   </div>;
 }
 
-export function ReadEnd({ totals: { views, readEnd } }: { totals: Totals }) {
+type CountWindow = Pick<Report, "days" | "countingSince">;
+
+export function counted({ days, countingSince }: CountWindow) {
+  const native = days.filter(d => countingSince && d.day >= countingSince && !d.imported);
+  const views = native.reduce((sum, d) => sum + d.views, 0);
+  const since = native.length && native.length < days.length ? " since " + shortDate(native[0].day) : "";
+  return { views, since };
+}
+
+export function ReadEnd(report: CountWindow & { totals: Totals }) {
+  const { views, since } = counted(report);
+  const { readEnd } = report.totals;
   const ready = readEnd !== null && views > 0;
   return <Tile label="Read to the end"
     value={ready ? percent(readEnd, views) : "Not yet"}
-    note={ready ? `${format(readEnd)} of ${format(views)} views` : "Waiting for reading data"} />;
+    note={ready ? format(readEnd) + " of " + format(views) + " views" + since : "Waiting for reading data"} />;
 }
 
-export function RankingRange({ base, all }: { base: string; all: boolean }) {
+export function RankingRange({ base, all, hasPostImports }: { base: string; all: boolean; hasPostImports: boolean }) {
   return <div className={s.seg} role="group" aria-label="Rank posts by">
     <Link href={base} scroll={false} aria-current={!all ? "page" : undefined}>30 days</Link>
     <Link href={base + (base.includes("?") ? "&" : "?") + "rank=all"} scroll={false}
-      aria-current={all ? "page" : undefined}>Since June</Link>
+      aria-current={all ? "page" : undefined}>{hasPostImports ? "Since June" : "All time"}</Link>
   </div>;
 }
 
@@ -137,9 +159,11 @@ function Breakdown({ title, rows, total, countries = false }: {
 }
 
 export function Audience({ report, post = false }: {
-  report: Pick<Report, "sources" | "countries" | "devices" | "totals">; post?: boolean;
+  report: CountWindow & Pick<Report, "sources" | "countries" | "devices" | "totals">; post?: boolean;
 }) {
-  const { sources, countries, devices, totals: { views } } = report;
+  const { sources, countries, devices } = report;
+  const { views, since } = counted(report);
+  const note = !views ? "Not yet" : since ? "Views" + since : null;
   const from = post ? "Where they came from" : "Where they come from";
   const who = post ? "Who read it" : "Who is reading";
   const computer = devices.find(d => ["desktop", "computer"].includes(d.key))?.views ?? 0;
@@ -147,11 +171,13 @@ export function Audience({ report, post = false }: {
   return <div className={s.two}>
     <section className={s.card}>
       <div className={s.row}><h2>{from}</h2></div>
-      <Breakdown title={from} rows={sources} total={views} />
+      {note && <small>{note}</small>}
+      {views > 0 && <Breakdown title={from} rows={sources} total={views} />}
     </section>
     <section className={s.card}>
       <div className={s.row}><h2>{who}</h2></div>
-      <Breakdown title={who} rows={countries} total={views} countries />
+      {note && <small>{note}</small>}
+      {views > 0 && <Breakdown title={who} rows={countries} total={views} countries />}
       {views > 0 && devices.length > 0 && <p className={s.devices}>
         {computer + phone === views
           ? post ? `${format(computer)} on a computer, ${format(phone)} on a phone.`

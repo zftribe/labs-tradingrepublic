@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { PREVIEW, previewPostById } from "@/lib/preview";
 import type { Profile } from "@/lib/database.types";
 import { CopyLinks } from "./copy-links";
-import { Audience, format, getPostReport, getReport, period, ReadEnd, shortDate, Tile } from "./parts";
+import { Audience, counted, format, getPostReport, getReport, period, ReadEnd, shortDate, Tile } from "./parts";
 import { Empty, Failed } from "./states";
 import s from "./stats.module.css";
 
@@ -26,9 +26,10 @@ export async function PostView({ base, profile, id, all = false }: {
 
   const { post, totals, days } = report;
   const site = admin ? await getReport(profile.id, 30, "site").catch(() => null) : null;
-  const siteViews = site?.totals.views;
-  const share = siteViews && totals.views <= siteViews
-    ? `${Math.round(totals.views * 100 / siteViews)}% of all Labs views`
+  const native = counted(report);
+  const siteViews = site && counted(site).views;
+  const share = siteViews && native.views <= siteViews
+    ? Math.round(native.views * 100 / siteViews) + "% of all Labs views" + counted(site).since
     : "On this post";
   const published = post.status === "published";
   const available = !PREVIEW || Boolean(previewPostById(post.id));
@@ -55,8 +56,8 @@ export async function PostView({ base, profile, id, all = false }: {
       <div className={s.tiles}>
         <Tile label="Views" value={format(totals.views)} note={share} />
         <Tile label="Visitors" value={format(totals.visitors)} note="Counted once per day" />
-        <Tile label="Views since June" value={format(post.viewsAll)} note="Since counting began" />
-        <ReadEnd totals={totals} />
+        <Tile label={report.hasPostImports ? "Views since June" : "All time"} value={format(post.viewsAll)} />
+        <ReadEnd {...report} />
       </div>
       {totals.views > 0 ? <Audience report={report} post /> : <Empty>No views yet.</Empty>}
       {published && available && <CopyLinks slug={post.slug} />}

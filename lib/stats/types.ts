@@ -10,6 +10,7 @@ export type PostRow = {
   views: number; visitors: number; viewsAll: number; readEnd: number | null;
 };
 export type Report = {
+  hasPostImports: boolean; postsComparable: boolean;
   countingSince: string | null;
   totals: Totals; previous: Totals | null; newPosts: number; previousNewPosts: number;
   days: DayCount[]; sources: Share[]; countries: Share[]; devices: Share[]; posts: PostRow[];

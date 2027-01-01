@@ -3,7 +3,7 @@ import { requireAdmin } from "@/lib/auth";
 import { createDraft } from "../dashboard/actions";
 import { DailyChart } from "@/components/stats/chart";
 import {
-  Audience, format, getAuthors, getReport, headline, period, PostList, RankingRange, ReadEnd, Tile,
+  Audience, counted, format, getAuthors, getReport, headline, period, PostList, RankingRange, ReadEnd, Tile,
 } from "@/components/stats/parts";
 import { Failed } from "@/components/stats/states";
 import s from "@/components/stats/stats.module.css";
@@ -60,6 +60,7 @@ export default async function AdminHome({ searchParams }: {
   const releases = published.flatMap(p => p.publishedAt ? [manila.format(new Date(p.publishedAt))] : []);
   const rank = all ? "viewsAll" : "views";
   const top = published.sort((a, b) => b[rank] - a[rank]).slice(0, 5);
+  const native = counted(report);
   const hidden = sources.find(row => row.key === "hidden")?.views;
   return (
     <main className={s.page}>
@@ -72,7 +73,7 @@ export default async function AdminHome({ searchParams }: {
           note={<>{previous?.visitors ? <>{change(totals.visitors, previous.visitors)}. </> : null}Counted once per day</>} />
         <Tile label="New posts" value={format(newPosts)}
           note={previous ? `${format(previousNewPosts)} in the 30 days before` : "In the last 30 days"} />
-        <ReadEnd totals={totals} />
+        <ReadEnd {...report} />
       </div>
 
       <section className={s.card}>
@@ -85,13 +86,13 @@ export default async function AdminHome({ searchParams }: {
               aria-current={long ? "page" : undefined}>60 days</Link>
           </div>
         </div>
-        {chart ? <DailyChart days={chart.days} releases={releases} key={long ? 60 : 30} /> : <Failed href={retry} />}
+        {chart ? <DailyChart days={chart.days} countingSince={chart.countingSince} releases={releases} key={long ? 60 : 30} /> : <Failed href={retry} />}
       </section>
 
       <section className={s.card}>
         <div className={s.row}>
           <h2>Most viewed posts</h2>
-          <RankingRange base={base} all={all} />
+          <RankingRange hasPostImports={report.hasPostImports} base={base} all={all} />
         </div>
         <PostList posts={top} base="/admin" all={all} />
         <Link className={`${s.btn} mt-3`} href={all ? "/admin/posts?rank=all" : "/admin/posts"}>
@@ -99,8 +100,8 @@ export default async function AdminHome({ searchParams }: {
         </Link>
       </section>
       <Audience report={report} />
-      {hidden && totals.views ? <p className={s.note}>
-        <b>{format(hidden)} of {format(totals.views)} views hide their source.</b>{" "}
+      {hidden && native.views ? <p className={s.note}>
+        <b>{format(hidden)} of {format(native.views)} views{native.since} hide their source.</b>{" "}
         Some apps don’t pass it on. Use the links on each post to see where readers come from.
       </p> : null}
       {manage}

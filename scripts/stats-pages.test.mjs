@@ -21,7 +21,7 @@ function load(file, imports = {}, env = {}) {
     exports, process: { env },
     require(name) {
       if (name === "react") return React;
-      if (name === "react/jsx-runtime") return jsx;
+      if (name === "react/jsx-runtime") return imports[name] ?? jsx;
       if (name === "server-only") return {};
       if (name.endsWith("/stats.module.css")) return { default: {} };
       assert.ok(Object.hasOwn(imports, name), "Unexpected dependency " + name);
@@ -78,8 +78,10 @@ test("changing the date window keeps daily counts and breakdowns consistent", as
   for (const range of [30, 60, "all"]) {
     const report = await store.getReport(admin, range, "site");
     assert.deepEqual(report.days.slice(-30), recent.days);
-    for (const rows of [report.days, report.sources, report.countries, report.devices]) {
-      assert.equal(rows.reduce((sum, row) => sum + row.views, 0), report.totals.views);
+    assert.equal(report.days.reduce((n, d) => n + d.views, 0), report.totals.views);
+    const native = report.days.reduce((n, d) => n + (d.imported ? 0 : d.views), 0);
+    for (const rows of [report.sources, report.countries, report.devices]) {
+      assert.equal(rows.reduce((sum, row) => sum + row.views, 0), native);
     }
   }
 });
@@ -104,19 +106,19 @@ const parts = load("components/stats/parts.tsx", {
 
 test("headline only makes a supported claim, read completion waits for data", () => {
   const headline = (views, best, status = "published") => parts.headline({
-    totals: { views }, posts: [{ status, views: best }],
+    postsComparable: true, totals: { views }, posts: [{ status, views: best }],
   });
   assert.match(headline(400, 100), /a quarter/);
   assert.match(headline(400, 200), /half/);
-  for (const result of [headline(0, 0), headline(400, 100, "draft"), headline(5, 8), headline(400, 99)]) {
+  for (const result of [headline(0, 0), headline(400, 100, "draft"), headline(5, 8), headline(400, 90)]) {
     assert.equal(result, "Your last 30 days");
   }
   for (const [views, readEnd] of [[0, 0], [10, null]]) {
-    const tile = render(parts.ReadEnd, { totals: { views, readEnd } });
+    const tile = render(parts.ReadEnd, { totals: { views, readEnd }, days: [{day:"2025-01-02", views}], countingSince:"2025-01-02" });
     assert.match(tile, /Not yet/);
     assert.doesNotMatch(tile, /0%|NaN|Infinity/);
   }
-  assert.match(render(parts.ReadEnd, { totals: { views: 10, readEnd: 6 } }), /60%/);
+  assert.match(render(parts.ReadEnd, { totals: { views: 10, readEnd: 6 }, days: [{day:"2025-01-02", views:10}], countingSince:"2025-01-02" }), /60%/);
 });
 
 test("source and country breakdowns have labelled tables and human-readable keys", async () => {
@@ -173,8 +175,8 @@ test("empty and single zero days do not divide by zero or repeat axis labels", (
 
 test("each day has a labelled button and a table row, with one tab stop and a count boundary", async () => {
   for (const range of [30, 60]) {
-    const { days } = await sample().getReport(admin, range, "site");
-    const html = render(DailyChart, { days });
+    const { days, countingSince } = await sample().getReport(admin, range, "site");
+    const html = render(DailyChart, { days, countingSince });
     assert.equal(html.match(/<button [^>]*aria-label="/g)?.length, range);
     assert.equal(html.match(/tabindex="0"/gi)?.length, 1);
     assert.equal(html.match(/<th scope="row">/g)?.length, range);
@@ -209,9 +211,91 @@ test("Overview suppresses comparisons across the import boundary", async () => {
   }
   const comparable = { views: report.totals.views * 2, visitors: 1, readEnd: null };
   assert.match(await overview(false, comparable), /50% fewer/);
-  assert.doesNotMatch(await overview(true, comparable), /% (fewer|more)/);
+  const mixed = await overview(true, comparable);
+  assert.doesNotMatch(mixed, /% (fewer|more)/);
+  const native = report.totals.views - report.days[0].views;
+  assert.ok(mixed.includes("of " + native + " views since Dec 3 hide their source"));
   const fallback = await overview(false, null);
   assert.match(fallback, /In the last 30 days/);
   assert.doesNotMatch(fallback, /% (fewer|more)|days before/);
   assert.doesNotMatch(await overview(false, { views: 0, visitors: 0 }), /% (fewer|more)|Infinity/);
+});
+
+test("honest headline bands require matching day coverage", () => {
+  const title = (views, postsComparable = true) => parts.headline({
+    postsComparable, totals: { views: 100 }, posts: [{ status: "published", views }],
+  });
+  for (const n of [23, 25, 27]) assert.match(title(n), /about a quarter/);
+  for (const n of [45, 50, 55]) assert.match(title(n), /about half/);
+  assert.match(title(56), /more than half/);
+  for (const n of [22, 28, 44]) assert.equal(title(n), "Your last 30 days");
+  assert.equal(title(50, false), "Your last 30 days");
+});
+
+test("mixed audience and completion use native views only and date the partial window", () => {
+  const report = {
+    totals: { views: 100, readEnd: 2 }, countingSince: "2025-01-02",
+    days: [{day:"2025-01-01", imported:true, views:90}, {day:"2025-01-02", imported:false, views:10}],
+    countries: [{key:"PH", views:10}], sources: [{key:"hidden", views:5}],
+    devices: [{key:"computer",views:8},{key:"phone",views:2}],
+  };
+  const html = render(parts.Audience, { report });
+  for (const pattern of [/50%/, /100%/, /80% of views/, /since Jan 2/i]) assert.match(html, pattern);
+  assert.match(render(parts.ReadEnd, report), /20%.*2 of 10 views.*since Jan 2/i);
+  report.countingSince = null;
+  assert.match(render(parts.Audience, { report }), /Not yet/);
+  assert.match(render(parts.ReadEnd, report), /Not yet/);
+});
+
+test("ranking and post tile only promise June with per-post history", async () => {
+  for (const hasPostImports of [false, true]) {
+    const expected = hasPostImports ? /since June/i : /all time/i;
+    assert.match(render(parts.RankingRange, { base:"/admin", all:true, hasPostImports }), expected);
+    const page = postPage({ ...parts, getPostReport: async (...args) => ({
+      ...await sample().getPostReport(...args), hasPostImports,
+    }) });
+    const html = renderToStaticMarkup(await page({ base:"/dashboard", profile:preview.previewProfile, id:"p1" }));
+    assert.match(html, expected);
+    assert.doesNotMatch(html, /Since counting began/);
+  }
+});
+
+test("chart bars cannot take focus before keyboard handlers hydrate", async () => {
+  const { days } = await sample().getReport(admin, 30, "site");
+  const html = render(DailyChart, { days });
+  assert.equal(html.match(/<button [^>]*disabled/g)?.length, 30);
+});
+
+test("chart keys move focus using the mounted bars and clamp at both ends", () => {
+  const buttons = [];
+  function capture(type, props, key) {
+    if (type === "button") buttons.push(props);
+    return jsx.jsxs(type, props, key);
+  }
+  const chart = load("components/stats/chart.tsx", {
+    "./states": states, "react/jsx-runtime": { ...jsx, jsxs: capture },
+  });
+  render(chart.DailyChart, { days: [1, 2, 3].map(n => ({ day: "2025-01-0" + n, views: n })) });
+  let focus = 0;
+  buttons.forEach((button, i) => button.ref({ focus() { focus = i; } }));
+  for (const [key, expected] of [["ArrowRight", 1], ["End", 2], ["ArrowRight", 2],
+    ["ArrowLeft", 1], ["Home", 0], ["ArrowLeft", 0], ["ArrowDown", 1], ["ArrowUp", 0]]) {
+    let prevented = false;
+    buttons[focus].onKeyDownCapture({ key, preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.equal(focus, expected, key);
+  }
+});
+
+test("real store is used outside explicit development preview", async () => {
+  for (const [mode, flag, expected] of [["production", "true", "real"], ["development", "false", "real"],
+    ["development", "true", "preview"]]) {
+    const methods = ["getAuthors", "getReport", "getPostReport"];
+    const store = label => Object.fromEntries(methods.map(name => [name, async id => label + id]));
+    const page = load("components/stats/parts.tsx", {
+      "next/link": link, "./states": states, "@/lib/stats/store": store("real"),
+      "@/lib/stats/sample": store("preview"),
+    }, { NODE_ENV: mode, NEXT_PUBLIC_PREVIEW_MODE: flag });
+    for (const name of methods) assert.equal(await page[name]("caller"), expected + "caller");
+  }
 });

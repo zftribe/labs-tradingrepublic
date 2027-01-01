@@ -2,7 +2,6 @@ import "server-only";
 import { PREVIEW, previewAuthors, previewPosts, previewProfile } from "@/lib/preview";
 import type { AuthorRow, PostReport, PostRow, Range, Report, Share } from "./types";
 
-// This module is replaced by the store at the single import in parts.tsx.
 function authorize(callerId: string) {
   if (process.env.NODE_ENV !== "development" || !PREVIEW) throw new Error("Sample data unavailable");
   const caller = previewAuthors.find(a => a.id === callerId);
@@ -55,7 +54,7 @@ function report(rows: PostRow[], range: Range, site: boolean): Report {
   });
   const views = posts.reduce((n, p) => n + p.views, site ? (range === "all" ? 900 : range * 7 + 7) : 0);
   const shares = (weights: Record<string, number>): Share[] => {
-    const counts = distribute(views, Object.values(weights));
+    const counts = distribute(nativeViews, Object.values(weights));
     return Object.keys(weights).map((key, i) => ({ key, views: counts[i] }));
   };
   const days = Array.from({ length }, (_, i) => ({
@@ -77,9 +76,11 @@ function report(rows: PostRow[], range: Range, site: boolean): Report {
       day === "2026-11-04" ? 280 : day === "2026-12-05" ? 155 : day === "2026-12-12" ? 80 : (i * 11 % 19) + 2));
     window.days.forEach((d, i) => { d.views = counts[i]; });
   }
+  const nativeViews = visible.reduce((sum, d) => sum + (d.imported ? 0 : d.views), 0);
   const published = posts.filter(p => p.publishedAt);
   return {
-    countingSince: start ?? "2026-06-01", posts,
+    countingSince: "2026-11-20", posts, postsComparable: site,
+    hasPostImports: posts.some(p => p.publishedAt && p.publishedAt < "2026-11-20"),
     days: visible,
     totals: { views, visitors: Math.ceil(views * 0.7), readEnd: null },
     previous: null,
@@ -101,8 +102,8 @@ export async function getPostReport(callerId: string, postId: string, range: Ran
   const caller = authorize(callerId);
   const post = catalog().find(p => p.id === postId);
   if (!post || (caller.role !== "admin" && post.authorId !== callerId)) return null;
-  const { posts, days, totals, previous, sources, countries, devices, countingSince } = report([post], range, false);
-  return { post: posts[0], days, totals, previous, sources, countries, devices, countingSince };
+  const { posts, days, totals, previous, sources, countries, devices, countingSince, hasPostImports, postsComparable } = report([post], range, false);
+  return { post: posts[0], days, totals, previous, sources, countries, devices, countingSince, hasPostImports, postsComparable };
 }
 
 export async function getAuthors(callerId: string): Promise<AuthorRow[]> {

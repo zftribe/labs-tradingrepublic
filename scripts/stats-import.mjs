@@ -1,5 +1,6 @@
 // node scripts/stats-import.mjs <private-file> --dry-run | --apply
 // UTF-8 JSON array of Manila daily totals, e.g. [{"day":"2024-02-29","views":3,"visitors":2}].
+// Add a slug for post rows alongside site totals. Run --dry-run before --apply.
 // Omit visitors if unavailable. Dry run validates locally. Only the database can
 // check the native cutoff and claim the single import, in the same transaction.
 import { readFileSync, realpathSync } from "node:fs";
@@ -13,17 +14,18 @@ export function validateDays(rows, now = new Date()) {
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila" }).format(now);
   const seen = new Set();
   return rows.map((row, i) => {
-    const { day, views, visitors = 0 } = row ?? {};
+    const { day, views, slug, visitors = 0 } = row ?? {};
     if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
         day < "2020-01-01" || day >= today || !Number.isFinite(Date.parse(day)) ||
-        new Date(day).toISOString().slice(0, 10) !== day || seen.has(day) ||
+        new Date(day).toISOString().slice(0, 10) !== day || seen.has(day + "/" + (slug ?? "")) ||
+        (slug !== undefined && (typeof slug !== "string" || !/^[a-zA-Z0-9_-]+$/.test(slug))) ||
         !Number.isInteger(views) || views < 0 || views > 2147483647 ||
         !Number.isInteger(visitors) || visitors < 0 || visitors > views ||
-        Object.keys(row).some(key => !["day", "views", "visitors"].includes(key))) {
+        Object.keys(row).some(key => !["day", "views", "visitors", "slug"].includes(key))) {
       throw new ImportError(`Invalid or duplicate daily total at row ${i + 1}.`);
     }
-    seen.add(day);
-    return { day, views, visitors };
+    seen.add(day + "/" + (slug ?? ""));
+    return slug === undefined ? { day, views, visitors } : { day, views, visitors, slug };
   });
 }
 
@@ -49,10 +51,11 @@ export async function run(args, connect = serviceClient) {
 
   const db = await connect();
   const { data, error } = await db.rpc("stats_write", { p_event: { kind: "import", days } });
-  if (error || data !== "imported") {
+  const skipped = typeof data === "string" && /^imported:(\d+)$/.exec(data);
+  if (error || (data !== "imported" && !skipped)) {
     throw new ImportError("Import unconfirmed. Check for a prior import or overlapping native days.");
   }
-  return "Daily totals imported.";
+  return skipped ? "Daily totals imported. Unknown slugs skipped: " + skipped[1] : "Daily totals imported.";
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

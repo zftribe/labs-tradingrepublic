@@ -12,11 +12,15 @@ const domains: [Source, string[]][] = [
   ["search", ["google.com", "google.com.ph", "bing.com", "duckduckgo.com", "yahoo.com", "search.brave.com"]],
 ];
 
-export function sourceOf(from: unknown, host: unknown): Source {
+export function sourceOf(from: unknown, host: unknown, ownHost?: string): Source {
+  if (typeof host === "string" && host.toLowerCase() === ownHost) return "hidden";
   const tag = tags.find((value) => value === from);
   if (tag) return tag;
   if (typeof host !== "string" || !/^[a-z0-9.-]+$/i.test(host)) return "hidden";
   const name = host.toLowerCase();
+  if (name === "com.google.android.googlequicksearchbox" ||
+      /(^|\.)google\.(?:(?:com|co)\.)?[a-z]{2}$/.test(name)) return "search";
+  if (["com.facebook.katana", "com.facebook.lite", "com.facebook.orca"].includes(name)) return "facebook";
   return domains.find(([, sites]) => sites.some((site) =>
     name === site || name.endsWith("." + site)))?.[0] ?? "other";
 }
@@ -62,6 +66,20 @@ type Dependencies = {
 const ignored = () => new Response(null, { status: 204 });
 const automation = /bot|crawler|spider|headless|phantomjs|playwright|puppeteer|selenium|lighthouse|facebookexternalhit|facebookcatalog|curl\/|wget\/|python-requests|slurp|preview|scrapy|monitoring|postmanruntime/i;
 
+let nextWarning = 0;
+async function record(write: Dependencies["write"], event: Json, cause: "view" | "completion") {
+  try {
+    return await write(event);
+  } catch {
+    const now = Date.now();
+    if (now >= nextWarning) {
+      nextWarning = now + 60_000;
+      console.error(cause);
+    }
+    return null;
+  }
+}
+
 export async function countView(request: Request, { excludeTeam, write, secret }: Dependencies) {
   try {
     const { headers } = request;
@@ -93,26 +111,26 @@ export async function countView(request: Request, { excludeTeam, write, secret }
       const age = Date.now() - Number(issued);
       if (age < 5000 || age > 7200000 ||
           !timingSafeEqual(Buffer.from(signature), Buffer.from(sign(id + "." + issued)))) return ignored();
-      await write({ kind: "end", id, visitor });
+      await record(write, { kind: "end", id, visitor }, "completion");
       return ignored();
     }
 
     const target = page(body.path);
     if (!target) return ignored();
     const country = headers.get("x-vercel-ip-country") ?? "";
-    const id = await write({
+    const id = await record(write, {
       ...target, visitor,
       country: /^[A-Z]{2}$/.test(country) ? country : "unknown",
       device: /mobile|android|iphone|ipad|ipod/i.test(agent) ? "phone" : "computer",
-      source: sourceOf(body.from, body.host),
-    });
+      source: sourceOf(body.from, body.host, new URL(request.url).hostname),
+    }, "view");
     if (!id || target.kind !== "post") return ignored();
     const ticket = id + "." + Date.now();
     return Response.json({ code: ticket + "." + sign(ticket) }, {
       headers: { "Cache-Control": "no-store" },
     });
   } catch {
-    // A failed lookup, malformed request or unavailable counter is never logged.
+    // Malformed input and failed lookups stay silent.
     return ignored();
   }
 }

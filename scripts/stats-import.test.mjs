@@ -57,3 +57,15 @@ test("one atomic RPC per batch, surface repeat refusal and reject unexpected rec
   await assert.rejects(run(args, () => ({ rpc: () => ({ data: "imported", error: {} }) })), /Import unconfirmed/);
   await assert.rejects(run(args, () => ({ rpc: () => ({ data: null }) })), /Import unconfirmed/);
 });
+
+test("optional slug is part of the daily key and skipped names stay private", async t => {
+  const post = { ...leap, slug: "example-post" };
+  assert.deepEqual(validateDays([leap, post]), [leap, post]);
+  assert.throws(() => validateDays([post, post]));
+  for (const slug of ["", null, "../bad", 4]) assert.throws(() => validateDays([{ ...post, slug }]));
+  const file = fixture(t);
+  writeFileSync(file, JSON.stringify([leap, post]));
+  const result = await run([file, "--apply"], () => ({ rpc: () => ({ data: "imported:1" }) }));
+  assert.match(result, /Unknown slugs skipped: 1/);
+  assert.doesNotMatch(result, /example-post/);
+});
