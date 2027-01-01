@@ -107,7 +107,7 @@ export async function savePost(
   const supabase = await editablePost(id);
   checkAccess(input.access);
   if (input.access === "members" && hasPublicImage(id, input.content_json)) {
-    return { error: "Remove pasted pictures and use Upload image to keep them private." };
+    return { error: imageWarning.pasted };
   }
 
   // Keep the slug in sync with the title while still a draft; freeze it once

@@ -8,6 +8,7 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { join, parse, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
 const require = createRequire(import.meta.url);
@@ -24,6 +25,11 @@ const post = {
   access: "members", status: "published", published_at: now, updated_at: now,
   excerpt: "Three charts to watch this week.", cover_image_url: null,
   content_html: "<p>Full research commentary for readers.</p>",
+  content_json: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Full research commentary for readers." }] }] },
+};
+const publicPost = {
+  ...post, id: randomUUID(), slug: "public-notes", access: "public",
+  content_html: '<p><img src="/tr-logo.png"></p>',
   content_json: { type: "doc", content: [{ type: "image", attrs: { src: "/tr-logo.png" } }] },
 };
 const key = randomUUID();
@@ -72,8 +78,17 @@ async function fixture(req, res) {
   if (pathname === "/rest/v1/rpc/stats_authors") {
     return send(profiles.map(p => ({ ...p, name: p.display_name, published: 1, drafts: 0, views: 115 })));
   }
+  // The public editor may autosave when Tiptap normalizes its image node.
+  const publicEditor = pathname === "/rest/v1/posts" && searchParams.get("id") === "eq." + publicPost.id;
+  if (publicEditor && req.method === "PATCH") {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const update = JSON.parse(body);
+    if ("access" in update || searchParams.get("access") !== "eq.public") return res.writeHead(409).end();
+    return send({ id: publicPost.id });
+  }
   const tables = {
-    profiles, posts: [post], post_tags: [],
+    profiles, posts: [publicEditor ? publicPost : post], post_tags: [],
     research_listing: [{ slug: post.slug, title: post.title, published_at: now, excerpt: post.excerpt }],
     discord_sessions: [
       ...profiles.map(p => ({ digest: hash(p.role), link_id: p.id })),
@@ -119,15 +134,29 @@ async function offlineFonts(out) {
   return path;
 }
 
+export function smallTargets(width, targets) {
+  if (width > 820) return [];
+  return targets.filter(t => t.height < 44 || (t.width < 44 && !(t.chartRow >= 44)));
+}
+
+export function verifyLandings(landings) {
+  assert.deepEqual(landings, [360, 1280].map(width => ({ width, url: membership, status: 200 })));
+}
+
 async function pictures(browser, origin, out) {
-  const errors = [], measurements = [];
+  const errors = [], measurements = [], landings = [];
   for (const width of [360, 820, 1280]) {
     const context = await browser.newContext({
       viewport: { width, height: 900 }, serviceWorkers: "block", timezoneId: "Asia/Manila",
     });
-    let name = "startup", allowPlans = false;
+    let name = "startup", allowPlans = false, landingStatus;
+    context.on("requestfailed", request => {
+      const failure = [width, name, request.url(), request.failure()?.errorText];
+      console.error("requestfailed", ...failure);
+      errors.push(failure);
+    });
     context.on("console", message => {
-      if (message.type() === "error") errors.push([width, name, message.text()]);
+      if (message.type() === "error") errors.push([width, name, message.text(), message.location().url]);
     });
     context.on("weberror", event => errors.push([width, name, event.error().message]));
     await context.route("**/*", async route => {
@@ -137,10 +166,11 @@ async function pictures(browser, origin, out) {
       if (allowPlans && request.isNavigationRequest() && url.href.split("#")[0] === membership.split("#")[0]) {
         allowPlans = false;
         const response = await route.fetch({ maxRedirects: 0 });
-        assert.equal(response.status(), 200);
+        landingStatus = response.status();
+        assert.equal(landingStatus, 200, request.url());
         return route.fulfill({ response });
       }
-      if (request.isNavigationRequest()) errors.push([width, name, "Unexpected navigation " + url.origin]);
+      errors.push([width, name, "Unexpected external request " + request.url()]);
       return route.abort();
     });
     const page = await context.newPage();
@@ -160,25 +190,42 @@ async function pictures(browser, origin, out) {
       name = label;
       await page.evaluate(async () => {
         await document.fonts.ready;
-        await Promise.all([...document.images].map(img => { img.loading = "eager"; return img.decode(); }));
+        await Promise.all([...document.images].map(img => img.decode()));
       });
       await page.waitForTimeout(500);
+      if (["citizen-role", "citizen-server", "locked", "open"].includes(label)) {
+        assert.equal(await page.locator("header img").first().getAttribute("loading"), "eager");
+      }
       const targets = await page.evaluate(() => {
         const controls = document.querySelectorAll("a[href],button,summary,input,select,textarea,[role=button],[role=combobox]");
         return [...controls].flatMap(el => {
+          if (el.closest("details:not([open])") && !el.closest("summary")) return [];
           const box = el.getBoundingClientRect();
           if (!box.width || !box.height || getComputedStyle(el).visibility === "hidden") return [];
           return [{ label: el.ariaLabel || el.title || el.innerText?.trim().slice(0, 60) || el.id || el.tagName,
-            width: box.width, height: box.height }];
+            width: box.width, height: box.height,
+            chartRow: el.matches('[role="group"][aria-label="Daily views"] > button')
+              ? el.parentElement.getBoundingClientRect().height : null }];
         });
       });
-      const small = width <= 820 ? targets.filter(t => t.width < 44 || t.height < 44) : [];
+      const small = smallTargets(width, targets);
+      if (small.length) errors.push([width, label, "Targets below 44px", small]);
       measurements.push({ width, label, targets, small });
       console.log(width, label, small.length, "below 44px");
       await page.screenshot({ path: join(out, width + "-" + label + ".png"), fullPage: true });
+      if (width <= 820 && targets.some(t => t.chartRow !== null)) {
+        const bars = page.locator('[role="group"][aria-label="Daily views"] > button');
+        await bars.first().focus();
+        for (const [key, index] of [["ArrowRight", 1], ["ArrowLeft", 0]]) {
+          await page.keyboard.press(key);
+          if (!await bars.nth(index).evaluate(el => el === document.activeElement)) {
+            errors.push([width, label, "Chart focus failed " + key]);
+          }
+        }
+      }
       const issues = page.locator('nextjs-portal [data-has-issues="true"], nextjs-portal [aria-label="Open issues overlay"]:visible, nextjs-portal [data-nextjs-dialog-overlay]:visible');
       if (await issues.count()) errors.push([width, label, "Next issue badge or overlay"]);
-      await writeFile(join(out, "checks.json"), JSON.stringify({ measurements, errors }, null, 2));
+      await writeFile(join(out, "checks.json"), JSON.stringify({ measurements, errors, landings }, null, 2));
     }
 
     await visit("login", "/login", "Sign in to Labs");
@@ -204,6 +251,8 @@ async function pictures(browser, origin, out) {
         await popup.waitForURL(membership, { waitUntil: "commit" });
         assert.equal(popup.url(), membership);
         assert.equal(allowPlans, false);
+        landings.push({ width, url: popup.url(), status: landingStatus });
+        console.log(width, "Membership landing", popup.url());
         await popup.close();
       }
     }
@@ -248,16 +297,25 @@ async function pictures(browser, origin, out) {
       await visit(role + "-editor", detail + "/edit", "Who can read this post?");
       const choice = page.locator("#access");
       assert.equal(await choice.inputValue(), "members");
-      await page.locator(".ProseMirror img").first().waitFor();
+      await page.locator(".ProseMirror").waitFor();
+      assert.equal(await page.getByRole("link", { name: "View", exact: true }).getAttribute("href"), "/research/" + post.slug);
       await shot();
-      await choice.selectOption("public");
-      await page.getByText("Remove members pictures before making this post public.").waitFor();
-      assert.equal(await choice.inputValue(), "members");
-      await shot(role + "-refusal");
+      await visit(role + "-refusal", base + "/posts/" + publicPost.id + "/edit", "Who can read this post?");
+      await page.locator(".ProseMirror img").first().waitFor();
+      assert.equal(await choice.inputValue(), "public");
+      await choice.selectOption("members");
+      const refusal = "This post has public pictures. Create a members draft and upload the pictures privately.";
+      await page.getByText(refusal, { exact: true }).waitFor();
+      await page.waitForTimeout(1600); // Include the 1200ms editor autosave.
+      assert.equal(await choice.inputValue(), "public");
+      assert.deepEqual(await page.locator('#access ~ [role="alert"]:visible').allTextContents(), [refusal]);
+      assert.equal(await page.locator("[data-sonner-toast]").count(), 0);
+      await shot();
     }
     await context.close();
-    await writeFile(join(out, "checks.json"), JSON.stringify({ measurements, errors }, null, 2));
+    await writeFile(join(out, "checks.json"), JSON.stringify({ measurements, errors, landings }, null, 2));
   }
+  verifyLandings(landings);
   assert.deepEqual(errors, []);
 }
 
@@ -319,6 +377,6 @@ if (process.argv[2] === "--dev") {
   process.argv = [process.execPath, cli, "dev", "--webpack", "-H", host, "-p", process.argv[3]];
   process.on("message", message => { if (message === "close") process.emit("SIGINT"); });
   require(cli);
-} else {
+} else if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   await run();
 }

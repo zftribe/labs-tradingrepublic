@@ -1,8 +1,9 @@
 .home{--bg:#090909;--surface:#121212;--ink:#F4F2EB;--ink-2:#CFCBC0;--muted:#A09D94;--line:#2B2B2B;--accent:#F2C94C;min-height:100vh;background:var(--bg);color:var(--ink);font-family:var(--font-editorial-ui),sans-serif}
 .home a:focus-visible,.home button:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
 .top{height:60px;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 20px;border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(9,9,9,.92);z-index:30;backdrop-filter:blur(12px)}
-.brand{font-size:13px;letter-spacing:.16em;font-weight:700;white-space:nowrap}.brand b{color:var(--accent)}
-.nav{display:flex;gap:18px;color:var(--muted);font-size:13px;white-space:nowrap}.nav a{display:flex;align-items:center;min-height:44px}.nav a:hover,.footer a:hover{color:var(--ink)}
+.brand{display:flex;align-items:center;gap:.4em;min-height:44px;font-size:13px;letter-spacing:.16em;font-weight:700;white-space:nowrap}.brand b{color:var(--accent)}
+.nav{display:flex;gap:18px;color:var(--muted);font-size:13px;white-space:nowrap}.nav a,.footer a,.research .caption h2 a{min-width:44px;min-height:44px;display:flex;align-items:center}
+.nav a:hover,.footer a:hover{color:var(--ink)}
 .menu{display:none;height:44px;min-width:64px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;font-size:13px;cursor:pointer}
 .skip{position:fixed;left:16px;top:8px;transform:translateY(-160%);padding:12px;background:var(--surface);z-index:50}.skip:focus{transform:none}
 .wrap{max-width:1120px;width:100%;margin:0 auto;padding:28px 20px 64px}

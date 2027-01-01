@@ -31,8 +31,9 @@ export function hasPublicImage(id: string, doc: Json) {
   return hasImage(doc, src => !src.startsWith(prefix) || !isResearchImage(id, src.slice(prefix.length)));
 }
 
-// Match the two access refusals in check_research_media (migration 0006).
+// Match the image refusals in check_research_media (migration 0006).
 export const imageWarning = {
+  pasted: "Upload body pictures privately in this members post.",
   members: "This post has public pictures. Create a members draft and upload the pictures privately.",
   public: "Remove members pictures before making this post public.",
 };

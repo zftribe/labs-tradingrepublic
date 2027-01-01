@@ -112,8 +112,13 @@ test("editor displays the exact 0006 refusal for new, published and trigger-only
   const root = createRoot(window.document.body);
   const ignore = () => null;
   try {
-    for (const source of ["editor", "published", "trigger"]) {
+    for (const source of ["editor", "published", "trigger", "members-paste"]) {
       const { row, actions } = fixture(source === "trigger" ? refusal : undefined);
+      const pasted = source === "members-paste";
+      if (pasted) {
+        row.access = "members";
+        row.content_json = picture("public.png");
+      }
       if (source === "published") row.content_html = "<img>";
       const { PostEditor } = load("components/editor/post-editor.tsx", {
         react: React, "react/jsx-runtime": jsx, "next/navigation": { useRouter: ignore },
@@ -128,15 +133,16 @@ test("editor displays the exact 0006 refusal for new, published and trigger-only
         "@/components/ui/textarea": { Textarea: ignore }, "@/components/ui/badge": { Badge: ignore },
         "./toolbar": { Toolbar: ignore }, "./cover-crop-dialog": { CoverCropDialog: ignore },
       }, { window: { confirm: () => true } });
-      await React.act(() => root.render(React.createElement(PostEditor, { post: row, initialTags: [] })));
+      await React.act(() => root.render(React.createElement(PostEditor, { key: row.id, post: row, initialTags: [] })));
       const picker = window.document.querySelector("#access");
       await React.act(async () => {
-        picker.value = "members";
+        picker.value = pasted ? "public" : "members";
         picker.dispatchEvent(new window.Event("change", { bubbles: true }));
       });
-      assert.equal(window.document.querySelector('[role="alert"]')?.textContent, refusal, source);
-      assert.equal(picker.value, "public");
-      assert.equal(row.access, "public");
+      const expected = pasted ? "Upload body pictures privately in this members post." : refusal;
+      assert.deepEqual(Array.from(window.document.querySelectorAll('[role="alert"]'), el => el.textContent), [expected], source);
+      assert.equal(picker.value, pasted ? "members" : "public");
+      assert.equal(row.access, picker.value);
     }
   } finally {
     await React.act(() => root.unmount());
@@ -177,7 +183,7 @@ test("members reject external and cross-post images even when pasted", async () 
   for (const src of ["https://example.test/public.png",
     images.researchImageUrl(crypto.randomUUID(), crypto.randomUUID() + ".png")]) {
     const result = await actions.savePost(id, { access: "members", content_json: picture(src) });
-    assert.match(result.error, /keep them private/);
+    assert.equal(result.error, "Upload body pictures privately in this members post.");
     row.content_json = picture(src);
     await assert.rejects(actions.publishPost(id, "members"), /Remove public pictures/);
   }

@@ -61,8 +61,8 @@ export default function RootLayout({
           </div>
         )}
         {children}
-        <Toaster richColors position="top-center" />
-        <Analytics />
+        <Toaster richColors position="bottom-center" />
+        {process.env.NODE_ENV === "production" && <Analytics />}
       </body>
     </html>
   );

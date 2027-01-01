@@ -8,7 +8,7 @@ import { ExternalLink, Loader2, Trash2 } from "lucide-react";
 import { uploadImage } from "@/lib/upload-image";
 import { getExtensions } from "@/lib/tiptap/extensions";
 import { cleanTiptapDoc } from "@/lib/tiptap/clean";
-import { hasImage, imageWarning } from "@/lib/research/images";
+import { hasImage, hasPublicImage, imageWarning } from "@/lib/research/images";
 import type { PostAccess, ResearchPost } from "@/lib/research/types";
 import {
   changePostAccess,
@@ -132,9 +132,11 @@ export function PostEditor({
       });
       if (result.error) {
         setSaveState("idle");
-        toast.error(result.error);
+        if (result.error === imageWarning.pasted) setAccessError(result.error);
+        else toast.error(result.error);
         return false;
       }
+      setAccessError(current => current === imageWarning.pasted ? "" : current);
       setSaveState("saved");
       return true;
     } catch {
@@ -153,8 +155,10 @@ export function PostEditor({
   async function changeAccess(next: PostAccess) {
     setAccessError("");
     if (!editor || next === access) return;
-    if (hasImage(JSON.parse(JSON.stringify(editor.getJSON())))) {
-      setAccessError(imageWarning[next]);
+    const doc = JSON.parse(JSON.stringify(editor.getJSON()));
+    if (hasImage(doc)) {
+      setAccessError(access === "members" && hasPublicImage(post.id, doc)
+        ? imageWarning.pasted : imageWarning[next]);
       return;
     }
     if ((status === "published" || next === "public") && !window.confirm(next === "public"
@@ -290,10 +294,7 @@ export function PostEditor({
       if (saveTimer.current) clearTimeout(saveTimer.current);
       // Don't publish stale content if the save failed.
       const saved = await doSave();
-      if (!saved) {
-        toast.error("Couldn't save — fix that before publishing.");
-        return;
-      }
+      if (!saved) return; // doSave already reported the failure.
       await saveTags();
       await publishPost(post.id, audience.current);
       setStatus("published");
@@ -339,7 +340,7 @@ export function PostEditor({
   }
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-8" inert={changingAccess}>
+    <div className="mx-auto w-full max-w-3xl px-4 py-8 [&_button]:min-h-11 [&_button]:min-w-11" inert={changingAccess}>
       {/* Top bar */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -356,7 +357,7 @@ export function PostEditor({
         </div>
         <div className="flex items-center gap-2">
           {status === "published" && (
-            <Button asChild variant="ghost" size="sm">
+            <Button asChild variant="ghost" size="sm" className="min-h-11">
               <a href={`/${access === "members" ? "research" : "posts"}/${post.slug}`} target="_blank" rel="noreferrer">
                 View <ExternalLink className="ml-1 h-3.5 w-3.5" />
               </a>
@@ -474,7 +475,7 @@ export function PostEditor({
         }}
         placeholder="Post title"
         rows={1}
-        className="mb-3 w-full resize-none bg-transparent font-display text-3xl font-extrabold tracking-tight outline-none placeholder:text-muted-foreground/50"
+        className="mb-3 min-h-12 w-full resize-none bg-transparent font-display text-3xl font-extrabold tracking-tight outline-none placeholder:text-muted-foreground/50"
       />
 
       {/* Editor */}
@@ -501,6 +502,7 @@ export function PostEditor({
           <Label htmlFor="excerpt">Excerpt</Label>
           <Textarea
             id="excerpt"
+            className="min-h-12"
             defaultValue={initialExcerpt}
             onChange={(e) => {
               excerpt.current = e.target.value;
@@ -514,6 +516,7 @@ export function PostEditor({
           <Label htmlFor="tags">Tags</Label>
           <Input
             id="tags"
+            className="min-h-12"
             value={tagsValue}
             onChange={(e) => setTagsValue(e.target.value)}
             onBlur={saveTags}
