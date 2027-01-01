@@ -8,7 +8,7 @@ export function SiteFooter() {
           href="https://tradingrepublic.io"
           target="_blank"
           rel="noreferrer"
-          className="transition-colors hover:text-foreground"
+          className="inline-flex min-h-11 items-center transition-colors hover:text-foreground"
         >
           tradingrepublic.io
         </a>

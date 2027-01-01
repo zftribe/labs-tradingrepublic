@@ -1,3 +1,4 @@
+import { clearDiscord } from "@/lib/discord";
 import { redirect } from "next/navigation";
 import { type EmailOtpType } from "@supabase/supabase-js";
 import { createClient } from "@/utils/supabase/server";
@@ -19,7 +20,10 @@ export async function GET(request: Request) {
       type,
       token_hash: tokenHash,
     });
-    if (!error) redirect(next);
+    if (!error) {
+      await clearDiscord();
+      redirect(next);
+    }
   }
 
   redirect("/login?error=expired");

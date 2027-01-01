@@ -6,6 +6,7 @@ import { createPublicClient } from "@/utils/supabase/public";
 import { Badge } from "@/components/ui/badge";
 import { PREVIEW, previewPostBySlug, previewProfile } from "@/lib/preview";
 
+// Visibility changes invalidate the root layout in the same server action.
 export const revalidate = 60;
 
 function formatDate(date: string | null) {
@@ -26,6 +27,7 @@ async function getPost(slug: string) {
       "id, title, slug, excerpt, cover_image_url, content_html, published_at, author_id",
     )
     .eq("slug", slug)
+    .eq("access", "public")
     .eq("status", "published")
     .maybeSingle();
   return data;
@@ -149,6 +151,7 @@ export default async function PostPage({
         className="prose-tr"
         dangerouslySetInnerHTML={{ __html: post.content_html ?? "" }}
       />
+      <span aria-hidden="true" className="block" data-article-end={post.slug} />
 
       {tags && tags.length > 0 && (
         <div className="mt-12 flex flex-wrap gap-2 border-t border-border pt-6">

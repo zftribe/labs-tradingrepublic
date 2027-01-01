@@ -16,6 +16,7 @@ export function AcceptInviteForm({ initialName }: { initialName: string }) {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const connect = (e.nativeEvent as SubmitEvent).submitter?.id === "connect";
     if (password.length < 8) {
       toast.error("Password must be at least 8 characters.");
       return;
@@ -40,12 +41,20 @@ export function AcceptInviteForm({ initialName }: { initialName: string }) {
 
     setLoading(false);
     toast.success("You're all set.");
+    if (connect) {
+      const form = document.createElement("form");
+      form.method = "post";
+      form.action = "/auth/discord?connect";
+      document.body.appendChild(form);
+      form.submit();
+      return;
+    }
     router.push("/dashboard");
     router.refresh();
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+    <form onSubmit={handleSubmit} className="flex flex-col gap-4 [&_button]:min-h-11 [&_input]:min-h-11">
       <div className="flex flex-col gap-2">
         <Label htmlFor="name">Display name</Label>
         <Input
@@ -71,6 +80,10 @@ export function AcceptInviteForm({ initialName }: { initialName: string }) {
       <Button type="submit" disabled={loading} className="mt-2">
         {loading ? "Saving..." : "Finish setup"}
       </Button>
+      <Button id="connect" variant="outline" type="submit" disabled={loading}>
+        Connect Discord
+      </Button>
+      <p className="text-sm text-muted-foreground">Both buttons save your password. Connect Discord to use it for future sign-ins.</p>
     </form>
   );
 }

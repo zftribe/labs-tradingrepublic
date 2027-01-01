@@ -1,67 +1,125 @@
+import { researchClient } from "@/lib/research/types";
 import Link from "next/link";
-import { requireUser } from "@/lib/auth";
-import { createClient } from "@/utils/supabase/server";
-import { createDraft } from "./actions";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { requireUser, teamClient } from "@/lib/auth";
 import { PREVIEW, previewPosts } from "@/lib/preview";
+import { format, getReport, PostList, postDate, Tile } from "@/components/stats/parts";
+import { Empty, Failed } from "@/components/stats/states";
+import s from "@/components/stats/stats.module.css";
+import { createDraft } from "./actions";
 
-export const metadata = { title: "Your posts" };
+export const metadata = { title: "My posts" };
+
+function Edit({ id, title, updated }: { id: string; title: string; updated?: string }) {
+  if (PREVIEW && !updated) return null;
+  return (
+    <>
+      {updated && <small>Updated {postDate(updated)}</small>}
+      <Link className={s.btn} href={`/dashboard/posts/${id}/edit`} aria-label={`Edit ${title || "Untitled"}`}>
+        Edit
+      </Link>
+    </>
+  );
+}
+
+// Updated dates come from the editor, independently of the stats service.
+async function catalog(authorId: string) {
+  if (PREVIEW) return previewPosts.filter((post) => post.author_id === authorId);
+  const db = researchClient(await teamClient());
+  const { data } = await db
+    .from("posts")
+    .select("id, title, access, status, updated_at")
+    .eq("author_id", authorId)
+    .order("updated_at", { ascending: false });
+  return data;
+}
+
+function EditorList({ posts }: { posts: Awaited<ReturnType<typeof catalog>> }) {
+  if (!posts) return null;
+  if (!posts.length) return <Empty>No posts yet. Create your first one.</Empty>;
+  return (
+    <section className={s.card} aria-label="Edit posts">
+      <ul className={s.list}>
+        {posts.map((post) => (
+          <li key={post.id} className={s.it}>
+            <div>
+              {post.title || "Untitled"}
+              <small className="block">{"access" in post && post.access === "members" && "Members \u00b7 "}{post.status === "draft" ? "Draft" : "Published"}</small>
+            </div>
+            <div className={s.acts}>
+              <Edit id={post.id} title={post.title} updated={post.updated_at} />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 export default async function DashboardPage() {
   const profile = await requireUser();
-  let posts;
-  if (PREVIEW) {
-    posts = previewPosts;
-  } else {
-    const supabase = await createClient();
-    const { data } = await supabase
-      .from("posts")
-      .select("id, title, slug, status, updated_at")
-      .eq("author_id", profile.id)
-      .order("updated_at", { ascending: false });
-    posts = data;
-  }
+  const [report, entries] = await Promise.all([
+    getReport(profile.id, 30, "mine").catch(() => null),
+    catalog(profile.id).catch(() => null),
+  ]);
+  const updated = new Map(entries?.map((post) => [post.id, post.updated_at]));
+  const posts = report?.posts.filter((post) => post.authorId === profile.id) ?? [];
+  const drafts = posts.filter((post) => post.status === "draft");
+  const published = posts.filter((post) => post.status === "published");
 
   return (
-    <main className="mx-auto w-full max-w-5xl px-4 py-8">
-      <div className="mb-6 flex items-center justify-between">
-        <h1 className="font-display text-2xl font-bold">Your posts</h1>
+    <main className={s.page}>
+      <div className={s.head}>
+        <div>
+          <h1>My posts</h1>
+          <p className={s.mut}>Your drafts, published posts and views in the last 30 days.</p>
+        </div>
         <form action={createDraft}>
-          <Button type="submit">New post</Button>
+          <button className={`${s.btn} ${s.gold}`} type="submit">New post</button>
         </form>
       </div>
-
-      {!posts || posts.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-border p-10 text-center text-muted-foreground">
-          No posts yet. Create your first one.
-        </p>
+      {!report ? (
+        <>
+          <Failed href="/dashboard" />
+          <EditorList posts={entries} />
+        </>
       ) : (
-        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border">
-          {posts.map((p) => (
-            <li key={p.id}>
-              <Link
-                href={`/dashboard/posts/${p.id}/edit`}
-                className="flex items-center justify-between gap-4 px-4 py-3 transition-colors hover:bg-accent"
-              >
-                <div className="min-w-0">
-                  <p className="truncate font-medium">
-                    {p.title || "Untitled"}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    Updated {new Date(p.updated_at).toLocaleDateString()}
-                  </p>
-                </div>
-                <Badge
-                  variant={p.status === "published" ? "default" : "secondary"}
-                  className="capitalize"
-                >
-                  {p.status}
-                </Badge>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <>
+          <div className={`${s.tiles} ${s.three}`}>
+            <Tile label="Views, 30 days" value={format(report.totals.views)} note="On your posts" />
+            <Tile label="Published" value={format(published.length)} />
+            <Tile label="Drafts" value={format(drafts.length)} />
+          </div>
+
+          {!posts.length && <Empty>No posts yet. Create your first one.</Empty>}
+          {drafts.length > 0 && (
+            <section className={s.card}>
+              <div className={s.row}><h2>Drafts to finish</h2></div>
+              <ul className={s.list}>
+                {drafts.map((post) => (
+                  <li key={post.id} className={s.it}>
+                    <div>{post.title || "Untitled"}{post.access === "members" && <small className="block">Members</small>}</div>
+                    <div className={s.acts}>
+                      <Edit id={post.id} title={post.title} updated={updated.get(post.id)} />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {published.length > 0 && (
+            <section className={s.card}>
+              <div className={s.row}>
+                <h2>Published</h2>
+                <small>Views in 30 days</small>
+              </div>
+              <PostList
+                posts={published}
+                base="/dashboard"
+                actions={(post) => <Edit id={post.id} title={post.title} updated={updated.get(post.id)} />}
+              />
+            </section>
+          )}
+        </>
       )}
     </main>
   );

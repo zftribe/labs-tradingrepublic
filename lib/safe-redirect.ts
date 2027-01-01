@@ -1,17 +1,16 @@
-// Only allow same-origin relative paths as post-auth redirect targets, so a
-// crafted ?next=https://evil.com (or //evil.com, /\evil.com) can't bounce a
-// signed-in user off-site.
 export function safeNext(
   next: string | null | undefined,
   fallback = "/dashboard",
 ): string {
-  if (!next) return fallback;
-  if (
-    !next.startsWith("/") ||
-    next.startsWith("//") ||
-    next.startsWith("/\\")
-  ) {
+  if (!next?.startsWith("/") || next.startsWith("//")) return fallback;
+  try {
+    const decoded = decodeURIComponent(next);
+    if (decoded.startsWith("//") || decoded.includes("\\") || /\p{Cc}/u.test(decoded)) return fallback;
+    const origin = new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://localhost").origin;
+    const url = new URL(next, origin);
+    if (url.origin !== origin || url.pathname.startsWith("//")) return fallback;
+    return url.pathname + url.search + url.hash;
+  } catch {
     return fallback;
   }
-  return next;
 }

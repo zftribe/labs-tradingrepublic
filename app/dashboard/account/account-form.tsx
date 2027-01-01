@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { createClient } from "@/utils/supabase/client";
+import { uploadImage } from "@/lib/upload-image";
 import { updateProfile } from "./actions";
 import type { Profile } from "@/lib/database.types";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -27,16 +27,7 @@ export function AccountForm({ profile }: { profile: Profile }) {
     if (!file) return;
     setUploading(true);
     try {
-      const supabase = createClient();
-      const ext = (file.name.split(".").pop() ?? "png").toLowerCase();
-      const path = `${profile.id}/avatar-${crypto.randomUUID()}.${ext}`;
-      const { error } = await supabase.storage
-        .from("post-media")
-        .upload(path, file, { cacheControl: "3600", upsert: false });
-      if (error) throw error;
-      setAvatarUrl(
-        supabase.storage.from("post-media").getPublicUrl(path).data.publicUrl,
-      );
+      setAvatarUrl(await uploadImage(file));
     } catch {
       toast.error("Avatar upload failed");
     } finally {

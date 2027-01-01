@@ -15,6 +15,21 @@ export type PostStatus = "draft" | "published";
 export interface Database {
   public: {
     Tables: {
+      discord_links: {
+        Row: { id: string; profile_id: string; discord_id: string };
+        Insert: { profile_id: string; discord_id: string };
+        Update: never; Relationships: [];
+      };
+      discord_post_confirmations: {
+        Row: { digest: string; post_id: string; expires_at: string };
+        Insert: { digest: string; post_id: string; expires_at: string };
+        Update: { expires_at: string }; Relationships: [];
+      };
+      discord_sessions: {
+        Row: { digest: string; link_id: string | null; expires_at: string };
+        Insert: { digest: string; link_id: string | null; expires_at: string };
+        Update: never; Relationships: [];
+      };
       draft_import_config: {
         Row: { singleton: boolean; verifier_sha256: string; author_id: string; bound_job: string|null; bound_id: string|null };
         Insert: never; Update: never; Relationships: [];
@@ -109,6 +124,19 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      discord_verified_at: { Args: Record<string, never>; Returns: string };
+      discord_post_confirmed: {
+        Args: { p_digest: string; p_post: string; p_verified_at: string | null };
+        Returns: boolean;
+      };
+      stats_write: { Args: { p_event: Json }; Returns: string | null };
+      stats_report: {
+        Args: { p_caller: string; p_range: string; p_scope: "site" | "mine" | "post"; p_post?: string };
+        Returns: Json;
+      };
+      stats_authors: { Args: { p_caller: string }; Returns: Json };
+      stats_cleanup: { Args: Record<string, never>; Returns: undefined };
+      discord_take: { Args: { p_bucket: string; p_limit: number }; Returns: boolean };
       save_imported_draft: { Args: { p_id: string; p_author: string; p_digest: string; p_title: string; p_slug: string; p_excerpt: string; p_cover: string; p_doc: Json; p_tags: string[]; p_bound: boolean }; Returns: string };
       is_admin: { Args: Record<string, never>; Returns: boolean };
     };

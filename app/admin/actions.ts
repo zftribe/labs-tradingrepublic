@@ -3,11 +3,15 @@
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/utils/supabase/admin";
 import { requireAdmin } from "@/lib/auth";
+import { confirmedAdmin } from "@/lib/confirm-admin";
+import { unpublishPost } from "@/app/dashboard/actions";
 
 const siteUrl =
   process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
 
 export type ActionResult = { ok: boolean; message: string };
+
+const denied = { ok: false, message: "Confirm your current Labs password and try again." };
 
 // Invites are issued as a copy-able link built on Supabase's server-verified
 // token_hash flow (/auth/confirm). We don't send the invite via Supabase's
@@ -16,8 +20,9 @@ export type ActionResult = { ok: boolean; message: string };
 // is configured (see supabase/email-templates/).
 export async function createInviteLink(
   email: string,
+  password?: string,
 ): Promise<ActionResult & { link?: string }> {
-  await requireAdmin();
+  if (!await confirmedAdmin(password)) return denied;
   const clean = email.trim();
   if (!clean) return { ok: false, message: "Enter an email address." };
 
@@ -53,8 +58,10 @@ export async function createInviteLink(
 export async function setUserRole(
   userId: string,
   role: "admin" | "author",
+  password?: string,
 ): Promise<ActionResult> {
-  const me = await requireAdmin();
+  const me = await confirmedAdmin(password);
+  if (!me) return denied;
   if (role !== "admin" && role !== "author") {
     return { ok: false, message: "Invalid role." };
   }
@@ -77,8 +84,9 @@ export async function setUserRole(
   };
 }
 
-export async function deleteUser(userId: string): Promise<ActionResult> {
-  const me = await requireAdmin();
+export async function deleteUser(userId: string, password?: string): Promise<ActionResult> {
+  const me = await confirmedAdmin(password);
+  if (!me) return denied;
   if (userId === me.id) {
     return { ok: false, message: "You can't delete your own account." };
   }
@@ -110,20 +118,5 @@ export async function adminUnpublishPost(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   if (!id) return;
 
-  const admin = createAdminClient();
-  const { data: post } = await admin
-    .from("posts")
-    .select("slug")
-    .eq("id", id)
-    .single();
-
-  const { error } = await admin
-    .from("posts")
-    .update({ status: "draft" })
-    .eq("id", id);
-  if (error) throw new Error(error.message);
-
-  revalidatePath("/");
-  if (post) revalidatePath(`/posts/${post.slug}`);
-  revalidatePath("/admin/posts");
+  return unpublishPost(id, String(formData.get("password") ?? ""));
 }

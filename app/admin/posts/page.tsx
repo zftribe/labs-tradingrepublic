@@ -1,83 +1,104 @@
+import { researchClient } from "@/lib/research/types";
 import Link from "next/link";
-import { createAdminClient } from "@/utils/supabase/admin";
-import { adminUnpublishPost } from "../actions";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { requireAdmin, teamIdentity } from "@/lib/auth";
 import { PREVIEW, previewPosts, previewProfile } from "@/lib/preview";
+import type { PostRow } from "@/lib/stats/types";
+import { createAdminClient } from "@/utils/supabase/admin";
+import { getReport, PostList, RankingRange, postDate } from "@/components/stats/parts";
+import { Empty, Failed } from "@/components/stats/states";
+import s from "@/components/stats/stats.module.css";
+import { Unpublish } from "@/components/moderation";
 
 export const metadata = { title: "All posts" };
 
-export default async function AdminPostsPage() {
-  let posts;
-  const nameById = new Map<string, string | null>();
+function Actions({ post, updated, required }: {
+  required: boolean;
+  post: Pick<PostRow, "id" | "status" | "title">;
+  updated?: string;
+}) {
+  const title = post.title || "Untitled";
+  return (
+    <>
+      {updated && <small>Updated {postDate(updated)}</small>}
+      {post.status === "published" && (
+        <Unpublish id={post.id} title={title} className={s.btn} disabled={PREVIEW} required={required} />
+      )}
+      {(!PREVIEW || updated) && (
+        <Link className={s.btn} href={`/admin/posts/${post.id}/edit`} aria-label={`Edit ${title}`}>Edit</Link>
+      )}
+    </>
+  );
+}
 
-  if (PREVIEW) {
-    posts = previewPosts;
-    nameById.set(previewProfile.id, previewProfile.display_name);
-  } else {
-    const admin = createAdminClient();
-    const { data } = await admin
-      .from("posts")
-      .select("id, title, slug, status, updated_at, author_id")
-      .order("updated_at", { ascending: false });
-    posts = data;
+// Updated dates are editor metadata, outside the reporting contract. Keep
+// moderation and editing available even if the stats service fails.
+async function catalog() {
+  if (PREVIEW) return previewPosts;
+  const { data } = await researchClient(createAdminClient())
+    .from("posts")
+    .select("id, title, access, status, author_id, updated_at")
+    .order("updated_at", { ascending: false });
+  return data;
+}
 
-    const authorIds = Array.from(
-      new Set((posts ?? []).map((p) => p.author_id)),
-    );
-    const { data: authors } = authorIds.length
-      ? await admin
-          .from("profiles")
-          .select("id, display_name")
-          .in("id", authorIds)
-      : { data: [] };
-    (authors ?? []).forEach((a) => nameById.set(a.id, a.display_name));
-  }
+async function authorNames(ids: string[]) {
+  if (PREVIEW) return new Map([[previewProfile.id, previewProfile.display_name]]);
+  const { data } = await createAdminClient().from("profiles")
+    .select("id, display_name").in("id", ids);
+  return new Map(data?.map(row => [row.id, row.display_name]));
+}
+
+export default async function AdminPostsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ rank?: string | string[] }>;
+}) {
+  const profile = await requireAdmin();
+  const discord = !PREVIEW && Boolean((await teamIdentity())?.discord);
+  const all = (await searchParams).rank === "all";
+  const [report, posts] = await Promise.all([
+    getReport(profile.id, 30, "site").catch(() => null),
+    catalog().catch(() => null),
+  ]);
+  const updated = new Map(posts?.map(post => [post.id, post.updated_at]));
+  const names = !report && posts?.length
+    ? await authorNames([...new Set(posts.map(post => post.author_id))]).catch(() => null)
+    : null;
 
   return (
-    <main className="mx-auto w-full max-w-4xl px-4 py-8">
-      <h1 className="mb-6 font-display text-2xl font-bold">All posts</h1>
-
-      {!posts || posts.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-border p-10 text-center text-muted-foreground">
-          No posts yet.
-        </p>
-      ) : (
-        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border">
-          {posts.map((p) => (
-            <li
-              key={p.id}
-              className="flex items-center justify-between gap-4 px-4 py-3"
-            >
-              <div className="min-w-0">
-                <p className="truncate font-medium">{p.title || "Untitled"}</p>
-                <p className="text-xs text-muted-foreground">
-                  {nameById.get(p.author_id) ?? "Unknown"} ·{" "}
-                  {new Date(p.updated_at).toLocaleDateString()}
-                </p>
-              </div>
-              <div className="flex items-center gap-3">
-                <Badge
-                  variant={p.status === "published" ? "default" : "secondary"}
-                  className="capitalize"
-                >
-                  {p.status}
-                </Badge>
-                {p.status === "published" && (
-                  <form action={adminUnpublishPost}>
-                    <input type="hidden" name="id" value={p.id} />
-                    <Button type="submit" variant="outline" size="sm">
-                      Unpublish
-                    </Button>
-                  </form>
-                )}
-                <Button asChild variant="ghost" size="sm">
-                  <Link href={`/dashboard/posts/${p.id}/edit`}>Edit</Link>
-                </Button>
-              </div>
-            </li>
-          ))}
-        </ul>
+    <main className={s.page}>
+      <div className={s.head}>
+        <div>
+          <h1>All posts</h1>
+          {report && <p className={s.mut}>Tap a post to see its own numbers.</p>}
+        </div>
+        {report && <RankingRange firstPostImport={report.firstPostImport} base="/admin/posts" all={all} />}
+      </div>
+      {!report && <Failed href={all ? "/admin/posts?rank=all" : "/admin/posts"} />}
+      {report ? (
+        <section className={s.card}>
+          {report.posts.length ? (
+            <PostList posts={report.posts} base="/admin" all={all}
+              actions={post => <Actions required={discord && post.authorId !== profile.id} post={post} updated={updated.get(post.id)} />} />
+          ) : <Empty>No posts yet.</Empty>}
+        </section>
+      ) : posts && (
+        <section className={s.card}>
+          {!posts.length && <Empty>No posts yet.</Empty>}
+          <ul className={s.list}>
+            {posts.map(post => (
+              <li key={post.id} className={s.it}>
+                <div>
+                  {post.title || "Untitled"}
+                  <small className="block">{"access" in post && post.access === "members" && "Members \u00b7 "}
+                    {names?.get(post.author_id) ?? "Unknown"} · {post.status === "published" ? "Published" : "Draft"}
+                  </small>
+                </div>
+                <div className={s.acts}><Actions required={discord && post.author_id !== profile.id} post={post} updated={post.updated_at} /></div>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </main>
   );
